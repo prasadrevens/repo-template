@@ -1,0 +1,46 @@
+# Secrets — never commit real values. Commit .env.example instead.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Raw client input. inbox_00/ is a staging area, not storage — briefs, spreadsheets,
+# PDFs and notes land there and are read, redacted, and routed into artifacts/ by the
+# Phase 0 intake flow. Git history is forever, so none of it is committed; only the
+# redacted digest in artifacts/intake/ ships.
+inbox_00/*
+!inbox_00/README.md
+*.local.md
+
+# Agent runtime state. These accumulate project-specific notes, progress logs,
+# and scratch output; the skill pack under .claude/skills/ stays tracked.
+.agent/
+.context/
+.qa/
+.claude/settings.local.json
+
+# Dependencies and build output
+node_modules/
+dist/
+build/
+target/
+*.egg-info/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Test and coverage output
+coverage/
+.coverage
+htmlcov/
+.pytest_cache/
+playwright-report/
+test-results/
+
+# Editor and OS
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
