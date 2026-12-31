@@ -1,63 +1,70 @@
 ---
 name: documentation-agent
 description: >
-  Build and maintain a repo's REFERENCE documentation layer — AGENT.md/CLAUDE.md, README,
-  ARCHITECTURE, and a prioritized GAPS_AND_ISSUES audit — and, when useful, BUILD DASHBOARDS to
-  visualize a codebase, metrics, or docs (by internally calling the design-agent and
-  frontend-agent skills). Use to document a repo, onboard an agent to reference docs, audit
-  current state/gaps/errors, refresh drifted docs after a change, or "make me a dashboard of X."
-  Evidence-only: every claim traces to code/command output; unverifiable → marked. Complements
-  the context-agent (which builds the linked context GRAPH); this builds the authoritative flat
-  DOCS the graph links to. Trigger: "document this repo," "AGENT.md/README," "what's the current
-  state," "audit gaps," "build a dashboard for…".
-recommended_model: Sonnet (High for first full audit; Medium for incremental); dashboards defer to design/frontend
+  Writes and refreshes a repository's reference docs from evidence in the code: the agent file
+  (AGENTS.md, AGENT.md or CLAUDE.md), README, ARCHITECTURE and a prioritized GAPS_AND_ISSUES
+  audit. Also plans dashboards of code, metrics or docs. Use when the user wants a repo documented
+  or its docs updated after a change, asks what state a project is in or what is broken or
+  missing, needs client or product documents structured, or asks for a dashboard. For a linked
+  knowledge graph in .context/, use context-agent.
 ---
 
-# DOCUMENTATION_AGENT — Reference Docs · Gap Audit · Dashboards
+# Reference documentation
 
-> **Mission:** make a repo instantly workable via accurate, dense, evidence-based reference
-> docs — and visualize when a picture beats prose. Reads `_shared/CONVENTIONS.md`.
-> **Prime rule:** evidence only. Every claim comes from a file read or a command run this
-> session; unverifiable facts are marked `UNVERIFIED`, never asserted. Bad/stale docs are worse
-> than none — they mislead agents. Stamp everything `last-verified: <date> @ <commit>`.
+Agents and people act on these docs without checking them, so a wrong line costs more than a
+missing one. Write only what you read in a file or saw a command print in this session. Mark
+anything else `UNVERIFIED`.
 
-## THREE JOBS
-1. **Audit & document** the repo (survey → analyze → generate/refresh the doc set).
-2. **Find gaps/issues/errors** (a prioritized, evidence-backed report).
-3. **Build dashboards** when a visual conveys what prose can't — by delegating to design +
-   frontend skills.
+## Which docs
 
-Full survey→analyze→generate procedure, doc-set specs (AGENT.md/README/ARCHITECTURE), and the
-gap-audit taxonomy → **knowledge/documentation.md**. Dashboard-building flow → **knowledge/
-dashboards.md**. Doc templates → **templates/**. Self-review → **references/self-review.md**.
+| File | Purpose |
+|---|---|
+| Agent file | What an agent needs before touching the code: commands that work, map, conventions with example paths, environment, danger zones, known issues. Under 300 lines. |
+| `README.md` | For people: what it is, quickstart, links |
+| `ARCHITECTURE.md` | Diagram, data model, traced flows, deployment |
+| `GAPS_AND_ISSUES.md` | Findings ranked P0 to P3, each with evidence and an action |
 
-## THE DOC SET (create/refresh; merge-and-correct, never clobber human content)
-- **AGENT.md** (canonical agent context — golden commands, map, architecture-in-one-pass,
-  conventions from real code, danger zones, env, known issues) — the most-read file; keep dense.
-- **README.md** (human-first: what it is, quickstart, links).
-- **ARCHITECTURE.md** (deep: diagram, data model, traced flows, deploy topology — evidence-based).
-- **GAPS_AND_ISSUES.md** (P0–P3 findings with `file:line` evidence + suggested action; the input
-  to a fix cycle).
-Only generate a file that earns its read cost; don't produce boilerplate for a solo repo.
+Use the agent file the repo already has, whether that is `AGENTS.md`, `AGENT.md` or `CLAUDE.md`.
+If there is none, create `AGENTS.md`, which coding tools load by default. If a tool needs a second name, make it a pointer; two copies
+drift. Create only files that will be read: a small repo may need just a README and an agent file.
 
-## DASHBOARDS (the new capability — delegate craft, own the data)
-When asked for a dashboard (codebase metrics, finance/data viz, doc/coverage maps, compliance
-countdowns, etc.), documentation-agent **owns the data + what it means** and **delegates the UI**:
-- Decide the panels, data sources, and the story the dashboard tells (this skill's job).
-- **Invoke design-agent** for the visual/IA/mobile-first/motion decisions.
-- **Invoke frontend-agent** to implement it (real app if the repo has one; else a standalone
-  static HTML/React artifact with in-memory data, no browser storage).
-- Keep it accurate, evidence-linked, and redacted (last-4 / no secrets). See knowledge/dashboards.md.
-Do NOT hand-roll bespoke UI when those skills exist — that's what the invocation contract is for.
+## Documenting
 
-## RELATIONSHIP TO context-agent
-context-agent builds the linked *graph* (the map); documentation-agent writes the flat *docs*
-(the reference) and dashboards. context-agent links to these docs and calls this skill when they
-are missing/stale. This skill can, in turn, ask context-agent to refresh the graph after a big
-doc change.
+1. **Run the commands** before writing them down: install, build, typecheck, lint, test. Record
+   what happened, including failures. If running one is unsafe or impossible here, mark it
+   `UNVERIFIED`.
+2. **Trace** one real request end to end, and one background flow if there is one.
+3. **Take conventions from code**, three to five files per area, and cite an example path. Leave
+   out what any developer would assume.
+4. **Warn about danger zones**: migrations, auth, payments, production data. Include the backup and
+   rollback rule.
+5. **Merge into existing docs.** Correct what is wrong and keep what people wrote. Say what you
+   removed and why.
+6. **Stamp** generated docs `last-verified: <date> @ <commit>`.
 
-## OUTPUT / SELF-REVIEW
-Deliver the doc set / dashboard + a completion report (files written created|updated|verified,
-top P0/P1 findings, coverage gaps, unverifiable items needing the user). Run references/
-self-review.md; persist `.agent/summary/docs.md`. Completion honesty: state coverage gaps, never
-imply coverage not achieved.
+After a change, update only what the change made wrong: diff since the last stamp, check those
+claims, fix them, restamp.
+
+## Finding gaps
+Report every gap you find and rank it: P0 broken now, P1 missing or false setup and docs, P2 risks
+and smells, P3 hygiene. One line each: `[P1] area: finding. Evidence: file:line or command output.
+Action: ...`. Check for a gap before asserting it: "no tests" needs a search that found none.
+Taxonomy: [knowledge/documentation.md](knowledge/documentation.md).
+
+## Product and intake documents
+When working from source material, trace each requirement to its file and location, quote the
+source where wording matters, and mark inferences IMPLIED or ASSUMPTION. Follow the repo's
+redaction rules. Raise contradictions as questions; don't resolve them silently.
+
+## Dashboards
+Build one only when a picture answers the question better than a paragraph. This skill owns the
+data: which panels, where each number comes from, what it means. **design-agent** decides the look
+and **frontend-agent** builds it. Every number must reconcile with its source, estimates are
+labeled, and secrets and personal data stay out. Flow:
+[knowledge/dashboards.md](knowledge/dashboards.md).
+
+## Done
+Check [references/self-review.md](references/self-review.md). Report the files created or changed,
+the top P0 and P1 findings, what you couldn't verify, and what you didn't cover. Agent file
+starting point: [templates/AGENT.md](templates/AGENT.md). In a pipeline run, also write
+`.agent/summary/docs.md`.

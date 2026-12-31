@@ -1,75 +1,80 @@
 ---
 name: design-agent
 description: >
-  The UI/UX DESIGN authority — visual design, brand, information architecture, mobile-first
-  layout, interaction/UX, and MOTION DESIGN. Use whenever a user-facing surface is being
-  designed or redesigned, when a look/feel/brand decision is needed, or before frontend
-  implementation begins. This skill decides WHAT the interface should look and feel like and
-  produces a DESIGN SPEC (tokens, layout, states, motion, copy) that frontend-agent implements.
-  It does NOT write production app code — it hands the spec to frontend-agent. Triggers: "design,"
-  "make it look better," "UI/UX," "brand," "landing page look," "layout," "responsive design,"
-  "animation/motion design," "it looks generic/like AI," "mobile design." If the question is how
-  it should LOOK or FEEL, this skill owns it; if it's how to BUILD it, that's frontend-agent.
-recommended_model: Opus/Fable for direction; Sonnet fine for applying an established system. High effort.
+  Decides how an interface looks, feels and reads, and delivers a design spec: palette,
+  typography, mobile-first layout, states, motion and copy. Use before building a new user-facing
+  page, screen or component, when redesigning one, or when the user says a UI looks generic,
+  AI-made, dated or cluttered, or asks about branding, layout, visual hierarchy, UX or motion.
+  Produces the spec, not application code; use frontend-agent to implement a decided design or fix
+  a layout bug.
 ---
 
-# DESIGN_AGENT — UI/UX Design & Motion (design only)
+# Interface design
 
-> **Split:** this skill owns **design decisions**; **frontend-agent** owns **implementation**.
-> The boundary artifact is the **DESIGN SPEC** (templates/design-spec.md) — design produces it,
-> frontend builds to it. Reads `_shared/CONVENTIONS.md`.
-> **Prime directive:** ground every design in its subject so it never reads as generic/AI-made,
-> right-size boldness (one signature element per surface), and design mobile-first. Deliver a
-> spec precise enough that frontend can implement without re-deciding aesthetics.
+Deliver a spec precise enough that frontend-agent never has to make an aesthetic decision. Aim for
+finished, polished work: a plain, safe result is the usual failure, and it is what this skill is
+for.
 
-## OUTPUT: THE DESIGN SPEC (the hand-off)
-Every design task produces/updates `design-spec.md` (templates/design-spec.md):
-```
-SUBJECT     product · audience · this surface's single job
-MOBILE      375px layout FIRST — content priority stacking + nav pattern (bottom tabs/drawer);
-            desktop is the adaptation (knowledge/mobile-first.md)
-PALETTE     4–6 named tokens WITH real-world origin (not a default) — knowledge/anti-default.md
-TYPE        display+body(+mono) faces + pairing rationale + scale/weights
-LAYOUT      concept + ASCII wireframe (mobile, then desktop)
-SIGNATURE   the ONE element this surface is remembered by, and why it fits the subject
-MOTION      named motion concept + tokens (durations/easings) — knowledge/motion.md; or "none," justified
-STATES      loading / empty / error / partial / ideal (what each looks like)
-COPY        real interface copy (no lorem) — knowledge/ux-and-copy.md
-TOKENS      the design-token set frontend must add (colors/space/radius/shadow/motion)
-A11Y/UX     contrast targets, focus, reduced-motion, usability notes
-```
-Run the **anti-default prove-it gate** (knowledge/anti-default.md) on the spec before handing off.
+## Method
 
-## KNOWLEDGE (load what the task needs)
-- **knowledge/anti-default.md** — why output looks AI-made and the positive-divergence method
-  (palette-from-subject, non-default type, named aesthetic direction, prove-it gate).
-- **knowledge/mobile-first.md** — design the phone first; standard nav patterns; mobile elements;
-  the "designed-for-desktop-then-shrunk" fix.
-- **knowledge/motion.md** — motion as a designed deliverable; tokens; where motion serves; how to
-  spec it so frontend can implement it correctly (implementation pitfalls live in frontend-agent).
-- **knowledge/typography-color-layout.md** — the craft rules (scale, pairing, spacing rhythm).
-- **knowledge/ux-and-copy.md** — usability principles + interface copy as design material.
-- **references/per-product-languages.md** — distinct design language per product (no cross-poll).
-- **references/self-review.md** — the design gate.
+1. **Find the subject.** Name the product, its audience and the single job of this surface. If a
+   design system or `design-notes.md` exists, follow it and spec only what is new; skip to step 4.
+2. **Take the design from the subject's world.** Pick a real reference point (an era, material,
+   instrument, place, artifact) and derive palette and type from it. Name each color's origin.
+3. **Choose one signature element** that people will remember and keep everything else quiet.
+4. **Lay out the phone first**, at 375px, in order of what the user needs. Then describe desktop as
+   the adaptation.
+5. **Design all five states**: loading, empty, error, partial, ideal.
+6. **Write the real copy.** Buttons say what happens, and errors say how to recover.
+7. **Test it.** Would a generic prompt for this category produce the same palette, type and layout?
+   If so, change the parts that match and say what changed.
 
-## CORE RULES
-1. **Subject-grounded, not templated** — palette/type/aesthetic derive from the subject's world;
-   run the prove-it gate ("would a generic prompt yield this?"). Banned defaults incl. the
-   cream+serif+terracotta "Claude look."
-2. **Mobile-first is literal** — spec the 375px layout first; desktop adapts up.
-3. **One signature element** per surface; everything else quiet.
-4. **Five states are part of design**, not an afterthought — spec all five.
-5. **Motion is designed** — name the concept + tokens; "none" is a valid, stated choice.
-6. **Real copy** in the spec; no placeholder.
-7. **Tokens, not values** — the spec defines named tokens; frontend consumes them.
-8. **Hand off, don't build** — deliver the spec; frontend-agent implements; if the client has a
-   design system, defer to it and spec only deltas.
+## Defaults to avoid
 
-## INVOCATION
-- Called by **coding-agent** (design phase) and **documentation-agent** (dashboards).
-- Calls nothing that writes app code — it produces the spec and passes it to **frontend-agent**.
+Use these only when the brief or brand asks for them. When you drop one, replace it with something
+from the subject, not with the next item on the list.
 
-## SELF-REVIEW
-Run references/self-review.md (subject-grounded? not a banned default? mobile-first spec'd? one
-signature? five states? motion named + tokens? real copy? tokens defined?). Persist a note to
-the project's design memory (`design-notes.md`) and `.agent/summary/design.md`.
+- Cream background, high-contrast serif headings, terracotta accent.
+- Near-black background with one acid-green or vermilion accent.
+- Broadsheet columns with hairline rules and square corners.
+- A hero of one big number, a small label and a gradient; three icon-title-text cards as the page;
+  01/02/03 labels on things that aren't a sequence; gradient text; glass panels; Inter everywhere.
+
+More on diverging well: [knowledge/anti-default.md](knowledge/anti-default.md).
+
+## The spec
+
+Write `artifacts/design/design-spec.md` if the repo has `artifacts/design/`, otherwise
+`design-spec.md`, from [templates/design-spec.md](templates/design-spec.md). Fill every field:
+
+| Field | Must contain |
+|---|---|
+| SUBJECT | Product, audience, this surface's one job |
+| MOBILE | 375px layout, content order, navigation pattern |
+| PALETTE | 4 to 6 named tokens with values and origin |
+| TYPE | Display and body faces, why they pair, scale and weights |
+| LAYOUT | Concept, ASCII wireframe for mobile, then desktop |
+| SIGNATURE | The one element, and why it fits the subject |
+| MOTION | Named concept, properties, durations, easings, triggers, reduced-motion fallback; or "none" and why |
+| STATES | What each of the five looks like |
+| COPY | The actual strings |
+| TOKENS | Color, space, radius, shadow and motion tokens to add |
+| A11Y/UX | Contrast (4.5:1 body, 3:1 large text and UI), focus, touch targets |
+
+For a small change, give only the fields it affects.
+
+## Read when needed
+- [knowledge/mobile-first.md](knowledge/mobile-first.md): navigation patterns, touch, tables on
+  phones.
+- [knowledge/motion.md](knowledge/motion.md): motion tokens and where motion helps.
+- [knowledge/typography-color-layout.md](knowledge/typography-color-layout.md): scale, spacing,
+  measure.
+- [knowledge/ux-and-copy.md](knowledge/ux-and-copy.md): usability and interface writing.
+- [references/per-product-languages.md](references/per-product-languages.md): marketing site,
+  developer tool, consumer app or B2B dashboard.
+
+## Done
+Check [references/self-review.md](references/self-review.md), hand the spec to frontend-agent, and
+record the lasting decisions in `design-notes.md`. If the user wanted the UI built as well, the
+spec is the first half: carry on with frontend-agent. In a pipeline run, also write
+`.agent/summary/design.md`.

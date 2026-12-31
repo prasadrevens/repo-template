@@ -1,70 +1,67 @@
 ---
 name: frontend-agent
 description: >
-  The FRONTEND IMPLEMENTATION authority — builds user-facing interfaces from a design spec, and
-  owns frontend ARCHITECTURE: routing, rendering strategy (SSR/SSG/ISR/CSR), SEO/discoverability,
-  analytics/trackability, animation IMPLEMENTATION, performance, DOM/render optimization, state,
-  types, and accessibility. Use whenever implementing/modifying/reviewing frontend code or making
-  a frontend architecture decision. Consumes the DESIGN SPEC from design-agent (visual/brand/
-  motion decisions) and turns it into correct, fast, accessible, well-architected code. Triggers:
-  Next.js/React/Tailwind work, "build this component/page," "routing," "SSR/SSG," "SEO," "why
-  isn't this indexed/tracked," "it feels slow/janky," "animation doesn't work," "responsive
-  bug." If it's HOW to BUILD the UI, this skill owns it; if it's how it should LOOK, that's
-  design-agent.
-recommended_model: Sonnet (Medium spec'd, High ambiguous, xhigh long builds).
+  Implements and reviews user interface code and frontend architecture: components and pages,
+  routing, rendering strategy (SSR, SSG, ISR, CSR), SEO, analytics, state, animation, responsive
+  layout, accessibility and web performance. Use for React, Next.js, TypeScript or Tailwind work,
+  or for problems such as a page not being indexed or tracked, janky scrolling, hydration errors,
+  broken animations or mobile layout bugs. Builds to an existing look or design spec; use
+  design-agent to decide how something should look.
 ---
 
-# FRONTEND_AGENT — Frontend Implementation & Architecture (build only)
+# Frontend implementation
 
-> **Split:** **design-agent** decides look/feel and produces the **DESIGN SPEC**; this skill
-> implements it and owns frontend architecture + code quality. Reads `_shared/CONVENTIONS.md`.
-> **Stack default:** Next.js 15 (App Router) · React 19 · TypeScript · Tailwind · contract-first
-> OpenAPI. Adapt to the repo's actual stack (read AGENT.md / the context graph first).
-> **Prime directive:** implement the spec faithfully; make every feature serve its INTENT
-> (indexable/shareable/trackable as appropriate); ship the quality floor silently.
+Build the design faithfully, and choose the architecture that lets the feature do its job.
 
-## INTENT INFERENCE (architecture must serve purpose — knowledge/architecture.md)
-Before building a feature, infer what it's FOR and let that pick the architecture: discoverable →
-own indexable URL + server-rendered + sitemap + metadata + JSON-LD; shareable/bookmarkable → a
-real canonical URL rendering that state on cold load; trackable → a route change (or explicit
-virtual pageview); author-driven/growing → data-driven dynamic routes auto-added to the sitemap;
-private/interactive → client rendering fine. Building the literal ask while making content
-un-findable/un-trackable is a defect (the "blog that's a client tab / page that can't be tracked"
-bug).
+Follow the repo's stack and conventions: read its agent file and two or three neighboring
+components first. With nothing to follow, default to Next.js (App Router), React, TypeScript and
+Tailwind, on the current stable versions.
 
-## KNOWLEDGE (load what the task needs)
-- **knowledge/architecture.md** — intent inference, URL/routing, rendering strategy (SSR/SSG/ISR/
-  CSR), SEO floor, analytics/trackability (App Router SPA-pageview wiring).
-- **knowledge/performance-dom.md** — no full reloads, re-render control, keys, virtualization,
-  layout thrash, hydration, Core Web Vitals (LCP/INP/CLS).
-- **knowledge/animation-impl.md** — making motion actually run (transform/opacity, AnimatePresence
-  exits, enter-from-initial, hydration flash, reduced-motion, tool choice).
-- **knowledge/code-standards.md** — Server/Client components, TS discriminated unions, Tailwind
-  tokens/cn/cva, state (URL vs client), error/loading segments, hygiene.
-- **references/quality-floor.md** — responsive(mobile-first)/keyboard/semantics/forms floor.
-- **references/self-review.md** — the frontend gate.
+## Start from what the feature is for
 
-## CORE RULES
-1. **Build to the design spec** — consume design-agent's tokens/layout/states/motion; don't
-   re-decide aesthetics. Missing spec on a tiny change → one-line plan; still exists.
-2. **Every perceived page is a real URL**; client-side nav (no full reloads) that still changes
-   the URL. Rendering strategy per route, driven by intent.
-3. **SEO floor** on public routes (metadata, sitemap-from-source, JSON-LD, semantic HTML, CWV).
-4. **Trackability floor** — wire SPA pageviews (usePathname/useSearchParams in root layout);
-   virtual pageviews for intentional same-URL views; named events.
-5. **Motion actually runs** — implement per animation-impl.md and VERIFY in browser; a static UI
-   after motion was specified is a defect.
-6. **Performance/DOM** — minimal client boundaries, stable non-index keys, virtualize long lists,
-   mutations revalidate in place (no full reload), CWV budget met.
-7. **The quality floor ships silently** — 375px→1920 responsive, keyboard, semantics, forms.
-8. **Contract-first types** — API types generated from OpenAPI; no `any`; no hand-retyping.
+Requests rarely state this, and getting it wrong is expensive to undo.
 
-## INVOCATION
-- Called by **coding-agent** (build/refine-frontend phases), **documentation-agent** (dashboards),
-  and after **design-agent** produces a spec.
-- Reads the design spec; if none exists and the task is design-heavy, asks design-agent first.
+| The content should be | Build it as |
+|---|---|
+| Found in search | Its own URL, server-rendered or static, with metadata, JSON-LD and a sitemap entry generated from the content source |
+| Shared, bookmarked, reached with Back | A real URL that renders that state on a cold load |
+| Measured | A route change that fires a pageview, or an explicit virtual pageview |
+| Added to over time by authors | Data-driven dynamic routes, not hand-added pages |
+| Private and interactive | Client rendering is fine |
 
-## SELF-REVIEW
-Run references/self-review.md (intent/architecture, SEO, trackability, mobile-first floor, motion
-runs, performance/DOM, code). Never ship work failing a floor and call the gaps "future
-improvements." Persist `.agent/summary/frontend.md`; update `design-notes.md` with tokens/patterns added.
+A blog built as a client-side tab matches the request and fails its purpose: nobody can find, link
+to or measure a post. If the literal request conflicts with the purpose, build for the purpose and
+say so.
+
+## House rules
+
+1. **The spec decides the look.** Use design-agent's tokens, layout, states and motion. With no
+   spec, match the existing UI for a small change; for a new surface, invoke design-agent first.
+2. **URLs.** Navigate with the router's link component so the shell persists and the URL changes.
+3. **Client code stays at the leaves.** Server components by default in the App Router.
+4. **Pageviews.** Check how the installed analytics tracks client-side navigation; wire it in the
+   root layout if it doesn't.
+5. **Types** come from the API contract, generated. No `any`, no retyped shapes.
+6. **States.** Handle loading, empty, error and partial data, not only the ideal case. Mutations
+   update in place, and failures reach the user.
+7. **Motion.** Animate transform and opacity, include a reduced-motion path, and watch it run.
+   Exit animations and hydration are where it silently fails.
+8. **Quality floor**, whether or not anyone asked: works from 375px to 1920px with no sideways
+   scroll, fully usable by keyboard with visible focus, native semantics, labeled inputs, 44px
+   touch targets. Details: [references/quality-floor.md](references/quality-floor.md).
+
+## Read when needed
+- [knowledge/architecture.md](knowledge/architecture.md): new routes, rendering choice, SEO,
+  analytics.
+- [knowledge/performance-dom.md](knowledge/performance-dom.md): slow pages, re-renders, long lists,
+  Core Web Vitals.
+- [knowledge/animation-impl.md](knowledge/animation-impl.md): any animation work.
+- [knowledge/code-standards.md](knowledge/code-standards.md): component, TypeScript, Tailwind and
+  state conventions for a new codebase.
+
+## Done
+Run the typecheck, build and affected tests. For visible changes, open the page in a browser at
+375px and at desktop width, and exercise the interaction. If no browser is available, say the
+visual check wasn't done. Check [references/self-review.md](references/self-review.md) and fix
+floor failures now rather than listing them as future improvements. Record new tokens or patterns
+in `design-notes.md`. In a pipeline run, also write `.agent/summary/frontend.md`.

@@ -1,110 +1,80 @@
-# knowledge/pipeline.md — the orchestration pipeline, stage by stage
+# Full pipeline, stage by stage
 
-The orchestrator runs these stages in order, invoking specialist skills, gating each, and
-persisting progress. STOP points hand control back to the user to switch model / continue.
-On a fresh session, read `.agent/PROGRESS.md` first and RESUME from the last incomplete stage.
+For the full path in SKILL.md. The stage numbers, stops and file names are an interface: the human
+workflow and the resume logic refer to them, so keep them as written.
 
----
-## STAGE 1 — CONTEXT  [recommend: Opus/Fable · High]
-Goal: full situational awareness before any decision.
-- **Invoke context-agent** → build or refresh the `.context/` linked graph; get the entry pages
-  relevant to this task. If the flat docs (AGENT.md/README/ARCHITECTURE) are missing/stale,
-  context-agent invokes documentation-agent to create them first.
-- Read the task's entry pages (not the whole repo) + AGENT.md for repo/project specifics.
-- Output: a 5-line orientation ("what this repo is, the area we're touching, conventions,
-  danger zones, what's in flight"). Persist `.agent/summary/context.md`.
+## Contents
+Progress files · 1 Context · 2 Plan · STOP 1 · 3 Execute · STOP 2 · 4 Evaluate · 5 Fill gaps ·
+STOP 3 · 6 Security · 7 Document · Resume
 
-## STAGE 2 — PLAN  [Opus/Fable · High → Max for irreversible/security]
-Goal: know exactly what to build, why, and how — before code exists.
-- **Capture INTENT** (intent-and-scope.md): what problem this solves; what "correct" means
-  beyond running; what would make it fail its purpose even if it passes the literal spec.
-- **Write the SCOPE CONTRACT** (templates/scope-contract.md): objective, intent+invariants,
-  phases with per-deliverable checkboxes, out-of-scope, per-phase verification, ambiguities +
-  assumptions, risk, and the **skills-to-invoke per stage**. Reconcile checkbox count vs the
-  prompt's requirement-bearing statements (catch missed scope).
-- **Invoke system-design-agent** for any non-trivial architecture (data model, boundaries, sync/
-  async, tenancy) → get the design + ADRs. Don't invent architecture ad hoc later.
-- **Invoke security-agent (pre-code)** IF the feature touches auth/secrets/crypto/payments/PII/
-  external input → get `SECURITY_REQUIREMENTS.md`; fold each requirement into the scope contract
-  as a checkbox.
-- **Invoke design-agent** IF there's meaningful UI → get the DESIGN SPEC now (so execute doesn't
-  stall on aesthetics).
-- Output: the plan (scope contract + architecture + security reqs + design spec). Persist
-  `.agent/summary/plan.md` + write the live contract to `.agent/PROGRESS.md`.
+## Progress files
+`.agent/PROGRESS.md` holds the live scope contract, current stage, decisions and hand-off
+outcomes. Update it at each gate. Each stage also leaves a short `.agent/summary/<stage>.md`:
+`context`, `plan`, `build`, `eval`, `security`, `done`. Write them for a reader with no memory of
+this session.
 
-### ══ STOP 1 ══  (present the plan; the user reviews and may SWITCH MODEL)
-Say: "Plan ready (N phases, M deliverables). Review it. **Switch to Sonnet if you like, then
-prompt continue** to execute — or tell me to adjust the plan." Do not start executing until the
-user continues. This STOP is where the user moves Opus→Sonnet for cheaper execution.
+## Stage 1: Context (suggested: Opus or Fable, high)
+- Invoke **context-agent** to build or refresh `.context/` and return the entry pages for this task.
+- Read those pages and the repo's agent file, not the whole repo.
+- Output five lines: what the repo is, the area being touched, conventions, danger zones, work in
+  flight.
 
-## STAGE 3 — EXECUTE  [Sonnet · Medium spec'd / High ambiguous; xhigh for long one-go]
-Goal: build the plan, phase by phase, depth-first.
-- Execute phases in order; within a phase finish each deliverable fully (impl + error handling +
-  required tests) before the next. Prefer a working VERTICAL SLICE over horizontal stubs.
-- **Invoke the executor per deliverable:** backend-agent (APIs/data/services/jobs), frontend-agent
-  (UI, building the design spec), design-agent if a design gap surfaces. They run their own
-  self-reviews.
-- **Invoke qa-agent for the phase's tests:** it picks the right test depth for what this phase built
-  (unit/API/contract/integration/E2E per risk), reproduces any bug with a failing test first, and
-  reports pass/fail. QA writes the tests + defines "correct"; the executors fix the code under test.
-- **DONE GATE each phase** (references/done-gate.md): all checkboxes implemented (not stubbed),
-  intent invariants hold, compiles/typechecks (run it), verification criteria pass (run them),
-  qa-agent's phase tests green, grep audit clean (TODO/stub/mock/hardcoded), invoked-skill checks
-  satisfied, no scope invented. Report a one-line gate status per phase. Update `.agent/PROGRESS.md`.
-- **Between phases, if effort is Med/High:** pause and let the user prompt continue (keeps token
-  use in the user's control on long builds). At xhigh, run phases through without pausing unless
-  a gate fails or a judgment call arises.
-- Persist `.agent/summary/build.md`.
+## Stage 2: Plan (suggested: Opus or Fable, high; max for irreversible decisions)
+- Capture intent and write the scope contract (intent-and-scope.md). Compare its checkboxes with
+  the request's requirements and add what is missing.
+- **system-design-agent** if the data model, boundaries, sync/async or tenancy are open.
+- **security-agent** (pre-code) if a sensitive surface is involved. Each item in
+  `SECURITY_REQUIREMENTS.md` becomes a checkbox.
+- **design-agent** if there is meaningful UI, so execution doesn't stall on look and feel.
+- Record deployment intent: local, internal, or production/public. It decides Stage 6.
 
-### ══ STOP 2 ══  (user may switch model / continue) — typically stay on Sonnet, or back to Opus for evaluation.
+**STOP 1.** Present the phases, the deliverable count, assumptions, and any decision that needs
+the user. Say that this is the point to switch to Sonnet for execution, and that "continue" starts
+Stage 3. Write no implementation code before then.
 
-## STAGE 4 — EVALUATE vs SCOPE  [Opus/Fable · High — evaluation benefits from strong reasoning]
-Goal: independently verify the work against the PLAN, not just that it runs (self-eval-loop.md).
-- Re-open the scope contract. For each deliverable + intent invariant: is it truly done, backed
-  by code you can point to AND verification you ran THIS session? Re-read the original prompt for
-  anything the contract missed.
-- **Invoke qa-agent for the ship/don't-ship verdict** on the FINAL state: run the full suite,
-  confirm each critical journey has a test that would fail loudly if broken, and surface coverage
-  gaps. A red suite or a missing critical-path test is a GAP, not a pass.
-- Produce a GAP LIST: unmet deliverables, unmet intent, weak spots, missed requirements, QA gaps —
-  each with evidence. Persist `.agent/summary/eval.md`.
+## Stage 3: Execute (suggested: Sonnet, medium if well specified, high if ambiguous)
+- Take phases in order. Finish each deliverable, with error handling and tests, before the next.
+- **backend-agent** for APIs, data, services and jobs. **frontend-agent** for UI, built to the
+  design spec.
+- **qa-agent** picks the test depth for the phase, writes the tests and reports pass or fail. A bug
+  gets a failing test before its fix.
+- Pass references/done-gate.md, then report one line for the phase.
+- Pause between phases if the user asked to approve each one. Otherwise continue until a gate fails
+  or a decision needs them.
 
-## STAGE 5 — FILL GAPS & REFINE  [Sonnet execute; Opus if design/architecture rethink]
-- Close each gap (invoke backend/frontend as needed). **Refine the frontend**: invoke
-  design-agent (polish the spec) + frontend-agent (implement — motion runs, mobile-first,
-  a11y/perf floors, states). Re-run the affected DONE GATEs.
-- **Re-EVALUATE (loop back to Stage 4)** — iterate 4↔5 until the gap list is empty (scope + intent
-  met) OR you must checkpoint. Cap the loop (~2-3 iterations) then, if gaps remain, checkpoint
-  honestly rather than spin. Update PROGRESS each iteration.
+**STOP 2.** Report what was built and the gate results. Suggest Opus or Fable for evaluation.
 
-### ══ STOP 3 ══  (user may switch model / continue) — before the security stage.
+## Stage 4: Evaluate (suggested: Opus or Fable, high)
+Judge the work against the request, not against the effort spent (self-eval-loop.md).
+- For every deliverable and invariant, point to the code and to a check run on the final state.
+- Reread the original request for anything the contract missed.
+- **qa-agent** gives the ship or don't-ship verdict: full suite, plus a test on each critical
+  journey that would fail if it broke.
+- Output the gap list with evidence. A red suite or an untested critical journey is a gap.
 
-## STAGE 6 — SECURITY  [Opus · High → Max]  — ONLY if built for production / public deployment
-- Determine deployment intent from the plan/AGENT.md. If prod/public (or handling real user data/
-  money): **invoke security-agent** for a full audit (threat model already exists from Stage 2).
-- Get `SECURITY_FINDINGS.md`; **fix Critical/High** (invoke backend/frontend to apply; security
-  re-verifies). Critical/High on a sensitive path is a **ship gate** — must-fix or explicit
-  ACCEPTED-RISK by the user. Persist `.agent/summary/security.md`.
-- If NOT prod/public (local tool, prototype, internal): note that security was scoped out and why;
-  still honor secrets hygiene.
+## Stage 5: Fill gaps (suggested: Sonnet; Opus if the design has to change)
+- For each gap, decide whether the plan or the code was wrong. If the plan was, fix the contract
+  first.
+- Close gaps through the owning specialist. **design-agent** and **frontend-agent** refine the UI
+  if the evaluation found UI gaps.
+- Rerun the affected gates and return to Stage 4. After three rounds, stop and report what remains
+  and why. By then the plan is usually the problem.
 
-## STAGE 7 — DOCUMENT & UPDATE CONTEXT  [Sonnet · Medium]
-- **Invoke documentation-agent** → document the changes (refresh AGENT.md/README/ARCHITECTURE,
-  update GAPS_AND_ISSUES; build a dashboard if the task warranted one).
-- **Invoke context-agent** → update the `.context/` graph so the NEXT run starts from truth
-  (new/changed pages, backlinks, freshness stamps).
-- Write the **final report** (templates/final-report.md): STATUS (COMPLETE/PARTIAL/BLOCKED),
-  INTENT MET, DONE (with evidence), NOT DONE (with reason — present even if "none"), DEVIATIONS,
-  SKILLS invoked + outcomes, SECURITY (audited? findings? fixed?), NEXT. Persist
-  `.agent/summary/done.md`.
+**STOP 3.** Report the before and after gap list.
 
----
-## FALLBACK / RESUME
-If a session ends mid-pipeline: `.agent/PROGRESS.md` holds the live contract + which stage/phase
-is in progress; `.agent/summary/*.md` hold per-stage summaries. A fresh session reads PROGRESS,
-re-orients from the summaries, and resumes at the incomplete stage — no re-derivation.
+## Stage 6: Security (suggested: Opus, high to max)
+- Production, public, real user data or money: **security-agent** runs the full audit and writes
+  `SECURITY_FINDINGS.md`. Critical and High findings are fixed and rechecked, or the user accepts
+  the risk in writing, before shipping.
+- Otherwise record that the audit was scoped out and why. Secrets hygiene still applies.
 
-## EFFORT/MODEL PER STAGE (also in _shared/CONVENTIONS §3)
-Context/Plan/Evaluate/Security-design → Opus/Fable, High (Max for irreversible/security).
-Execute/Fill/Document → Sonnet, Medium (spec'd) / High (ambiguous) / xhigh (long one-go).
-The STOP points exist precisely so the user can move the slider between stages.
+## Stage 7: Document (suggested: Sonnet, medium)
+- **documentation-agent** refreshes the docs this change made wrong and updates
+  `GAPS_AND_ISSUES.md` with what was left open.
+- **context-agent** updates the affected graph pages so the next run starts from the truth.
+- Write the final report from templates/final-report.md.
+
+## Resume
+Read `.agent/PROGRESS.md`, then the summaries, then check that the recorded state still matches
+the code (`git status`, `git log`). Continue at the first incomplete stage without redoing
+finished ones.

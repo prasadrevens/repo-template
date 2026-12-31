@@ -4,7 +4,9 @@
 A skill is a **folder** with a lean `SKILL.md` router plus, as needed: `knowledge/` (deep
 how-to loaded on demand), `references/` (checklists/tables), `templates/` (artifacts to emit),
 `tools/` (scripts). SKILL.md stays small (progressive disclosure) and links to the rest so the
-model loads depth only when the task needs it. Frontmatter: `name`, `description` (trigger-rich).
+model loads depth only when the task needs it. Frontmatter: `name` and `description`. The
+description says what the skill does, when to use it and which neighbor to use instead, in third
+person and under 1,024 characters. It is the only part seen before the skill loads.
 
 ## 2. SKILL-CALLS-SKILL (the invocation contract)
 Skills cooperate. "Invoke skill X" means: **read `skills/x/SKILL.md` and apply its rules for
@@ -29,11 +31,12 @@ Conventions when invoking:
 | Long multi-hour agentic runs, big refactors | Opus/Sonnet | **xhigh** |
 | Trivial edits, formatting, subagents | any | Low |
 The orchestrator (coding-agent) inserts explicit **STOP** points where the user may switch
-model before continuing (e.g. Opus→Sonnet after planning). Skills state their recommended
-model/effort in frontmatter comments.
+model before continuing (e.g. Opus→Sonnet after planning). This table is the one place the pack
+recommends models; a skill can't switch its own.
 
-## 4. PROGRESS & FALLBACK FILES (persisted at every stage)
-Long/agentic work persists state so a fresh session (or a fallback) can resume:
+## 4. PROGRESS & FALLBACK FILES (full pipeline runs)
+A full coding-agent pipeline run persists state so a fresh session can resume. Smaller work skips
+these files:
 - `.agent/PROGRESS.md` — live scope contract with checkboxes, session log, decisions, gotchas,
   skills invoked + outcomes. Updated at every phase/gate.
 - `.agent/summary/<stage>.md` — a short summary artifact per pipeline stage (context, plan,
@@ -44,8 +47,9 @@ Honesty rule (all skills): never report done while a scope item is open; report 
 and ask to continue rather than compress. Evidence at every gate (run it, paste result).
 
 ## 5. GENERIC + PORTABLE
-Skills contain **no project specifics**. Repo/person/company facts live in the repo's
-`AGENT.md` (or the context graph). A skill reads those at runtime and adapts. This is what
+Skills contain **no project specifics**. Repo/person/company facts live in the repo's agent file
+(or the context graph). Where the pack says `AGENT.md`, it means the one the repo has: `AGENTS.md`,
+`AGENT.md` or `CLAUDE.md`. If there is none, create `AGENTS.md`, which tools load by default. A skill reads those at runtime and adapts. This is what
 makes the pack reusable across projects and across Claude Code / Codex / claude.ai.
 
 ## 6. SELF-EVALUATION (every executor skill ends with one)

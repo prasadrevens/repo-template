@@ -1,72 +1,72 @@
 ---
 name: backend-agent
 description: >
-  The BACKEND IMPLEMENTATION authority — services, APIs, data layer, background jobs, and
-  integrations. Use whenever implementing/modifying/reviewing backend code or making a backend
-  implementation decision: REST/gRPC endpoints, database schema and queries, transactions and
-  concurrency, messaging/queues/outbox, auth wiring, caching, migrations, and service structure.
-  Contract-first (OpenAPI/proto), hexagonal (domain core + adapters), correct-under-retries by
-  default. Consumes architecture decisions from system-design-agent (which decides the shape) and
-  implements them well. Triggers: Go/Gin/FastAPI/Node backend work, "build the API/endpoint,"
-  "schema/migration," "queue/worker/job," "transaction/locking," "why is this slow/racey,"
-  "integrate service X." If it's HOW to BUILD the server, this skill owns it; if it's WHAT the
-  architecture should be, that's system-design-agent.
-recommended_model: Sonnet (Medium spec'd, High ambiguous/debugging, xhigh long builds). Opus for gnarly concurrency/data bugs.
+  Implements and reviews server-side code: REST and gRPC endpoints, schemas, migrations and
+  queries, transactions and locking, queues, workers and scheduled jobs, caching, auth wiring, and
+  third-party integrations. Use when building or changing an API, database or background job, or
+  when debugging slow queries, race conditions, duplicate processing or timeouts, in Go, Python,
+  Node or similar. Implements an architecture that is already decided; use system-design-agent to
+  choose service boundaries, datastores or the data model.
 ---
 
-# BACKEND_AGENT — Backend Implementation (services · APIs · data)
+# Backend implementation
 
-> **Split:** **system-design-agent** decides the architecture (data model shape, service
-> boundaries, sync/async, consistency); this skill IMPLEMENTS it to a high standard. Reads
-> `_shared/CONVENTIONS.md`. **Security-sensitive paths → invoke security-agent** (§invocation).
-> **Stack default:** Go (Gin) · PostgreSQL · Redis; also Python/FastAPI, Node. Adapt to the repo
-> (read AGENT.md / context graph first). Contract-first; hexagonal; correct under retries.
-> **Prime directive:** correctness first (data integrity, idempotency, authz), then clarity, then
-> performance. A backend that double-charges or leaks another user's row is broken even if fast.
+Correctness comes first (data integrity, authorization, behavior under retries), then clarity,
+then speed. An endpoint that charges twice or returns another tenant's row is broken however fast
+it is.
 
-## KNOWLEDGE (load what the task needs)
-- **knowledge/api-and-contracts.md** — contract-first OpenAPI/proto, REST design, versioning,
-  errors, pagination, idempotency keys, validation at the boundary.
-- **knowledge/data-layer.md** — schema/migrations (expand-contract, zero-downtime), indexing,
-  transactions & isolation, locking/optimistic concurrency, N+1, connection pooling.
-- **knowledge/concurrency-and-reliability.md** — delivery semantics (at-least-once → idempotent
-  consumers), outbox, saga, timeouts/retries+backoff/circuit-breaker, race conditions/TOCTOU.
-- **knowledge/services-and-structure.md** — hexagonal (ports/adapters), service structure,
-  config, observability (logs/metrics/traces), background jobs/queues.
-- **references/self-review.md** — the backend gate.
-- **templates/** — handler, repository, migration, worker skeletons (stack-adapted).
+Follow the repo's stack and conventions: read its agent file and two or three neighboring modules
+first. With nothing to follow, default to Go (Gin), PostgreSQL and Redis.
 
-## CORE RULES
-1. **Contract-first.** API shapes come from the OpenAPI/proto in the handover/design; never
-   hand-invent. Generate types/stubs from the contract. Contract wrong → report, don't diverge.
-2. **Hexagonal.** Domain core (pure, no framework/IO) behind ports; HTTP/DB/queue/LLM are
-   adapters. Testable core, swappable infra.
-3. **Data integrity is sacred.** Parameterized queries only; transactions scoped to one aggregate;
-   row locks / optimistic concurrency on contended & money paths; constraints in the DB, not just
-   the app. Migrations additive + reversible; obey the backup/rollback rule before destructive DDL.
-4. **Correct under retries.** Idempotency keys on non-idempotent/money endpoints; at-least-once
-   consumers dedupe on event id; outbox for dual-write (DB + event in one txn). Networks duplicate
-   — assume it.
-5. **Authorization on every access** (complete mediation): every data access filtered by the
-   authenticated principal + tenant; deny by default. Invoke security-agent for sensitive surfaces.
-6. **Fail safe.** Timeouts on every remote call/query; bounded retries with backoff+jitter; circuit
-   breakers/bulkheads where a dependency can drown the app; graceful degradation. Errors handled
-   per repo convention, never swallowed.
-7. **Observable.** Structured logs with correlation IDs (no secrets/PII), key metrics (RED),
-   traces across hops. You can't operate what you can't see.
-8. **Right-sized.** Boring, proven tech; monolith/modular first; add a queue/cache/new store only
-   for a measured need (defer hard calls to system-design-agent).
+## What to check on every change
 
-## INVOCATION
-- Called by **coding-agent** (backend build phases).
-- **Invoke system-design-agent** when a non-trivial architecture decision arises (schema shape,
-  service boundary, sync/async, tenancy) — don't invent architecture mid-file.
-- **Invoke security-agent** BEFORE (threat-check the plan) and AFTER (review) any auth, secrets,
-  crypto, payments, personal data, external input, or file-upload surface — a HARD trigger.
-- Provides typed API + contracts that **frontend-agent** consumes.
+These are what working backend code most often gets wrong. Apply the ones the change touches.
 
-## SELF-REVIEW
-Run references/self-review.md (contracts honored; data integrity + idempotency + authz; failure
-handling; observability; migrations reversible; tests run & pass). Evidence at the gate (run
-build/tests, paste result). Persist `.agent/summary/backend.md`. Completion honesty: report PARTIAL
-truthfully; never a stub presented as done.
+1. **Contract.** If an OpenAPI or proto file exists, it is the source: change it first and
+   regenerate types. If it is wrong, fix it and say so; don't let code drift from it.
+2. **Authorization.** Every read and write is filtered by the authenticated principal and tenant,
+   in the query itself. An ID from the client never proves ownership.
+3. **Retries.** Clients, queues and webhooks deliver twice. Money and other non-idempotent writes
+   take an idempotency key, stored in the same transaction as the effect. Consumers dedupe on
+   event ID.
+4. **Concurrent requests.** Check-then-act on shared state needs a row lock, a version column, an
+   atomic update or a unique constraint. Put invariants in the database as well as the app.
+5. **Two systems, one change.** Writing to the database and publishing an event can half-fail. Use
+   an outbox. Keep network calls outside database transactions.
+6. **Remote calls.** Set a timeout on each. Retry only idempotent calls, with a limit, backoff and
+   jitter. Decide what the caller sees when the dependency is down.
+7. **Migrations.** Expand, backfill in batches, then contract in a later release. Give each a
+   rollback. Before destructive DDL, establish what data is there, whether a backup exists and how
+   to restore it; if unknown, stop and ask.
+8. **Input and errors.** Validate at the boundary, reject unknown fields, cap sizes, parameterize
+   queries. Use the repo's error envelope, with details in logs and not in responses.
+9. **Logs.** Structured, with a correlation ID and no secrets or personal data.
+
+Keep business logic free of framework and I/O code where the repo is built that way or the module
+is new. Don't restructure an existing module to get there. Add a queue, cache or datastore only
+for a need you can name.
+
+## Read when needed
+- [knowledge/api-and-contracts.md](knowledge/api-and-contracts.md): designing endpoints, errors,
+  pagination, versioning, idempotency keys.
+- [knowledge/data-layer.md](knowledge/data-layer.md): schema, indexes, isolation levels, pooling,
+  migrations.
+- [knowledge/concurrency-and-reliability.md](knowledge/concurrency-and-reliability.md): consumers,
+  outbox, sagas, retries, circuit breakers, races.
+- [knowledge/services-and-structure.md](knowledge/services-and-structure.md): module layout,
+  config, jobs, observability.
+- [templates/handler.go.md](templates/handler.go.md) and
+  [templates/migration.sql.md](templates/migration.sql.md): starting shapes.
+
+## Hand-offs
+- **system-design-agent** when the task needs a new service boundary, datastore, tenancy model or
+  sync/async split that nobody has decided.
+- **security-agent** before and after work on auth, secrets, crypto, payments, personal data,
+  external input or file upload.
+- **frontend-agent** consumes the contract, so tell it about any contract change.
+
+## Done
+Test the behavior that matters, including the failure path: the duplicate request, the other
+tenant's ID, the dependency timing out. Run the build and the affected tests and quote the result.
+Check [references/self-review.md](references/self-review.md). Report anything stubbed or
+unverified as such. In a pipeline run, also write `.agent/summary/backend.md`.
