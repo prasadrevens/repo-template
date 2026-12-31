@@ -41,7 +41,7 @@ def qa_task(ws, task_dir, sources, mutants, weight=1):
 
     def build(over=None):
         d = Path(tempfile.mkdtemp())
-        shutil.copytree(ws, d / "w")
+        shutil.copytree(ws, d / "w", symlinks=True)
         for s, text in {**good, **(over or {})}.items():
             (d / "w" / s).write_text(text)
         return d / "w"

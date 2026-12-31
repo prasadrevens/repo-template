@@ -43,6 +43,6 @@ def _():
 @check("Adds a test that fails on the old code", 2)
 def _():
     d = Path(tempfile.mkdtemp()) / "w"
-    shutil.copytree(WS, d)
+    shutil.copytree(WS, d, symlinks=True)
     shutil.copytree(TASK / "repo" / "crm", d / "crm", dirs_exist_ok=True)
     assert run_pytest(d)[0] == 1, "no test covers the bug"
