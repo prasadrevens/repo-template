@@ -1,0 +1,45 @@
+# Small pilot settings. `train.py` fills in skill_dir, split_dir, skill_init and out_root.
+model:
+  optimizer_backend: claude_code_exec
+  target_backend: claude_code_exec
+  optimizer: claude-opus-5-6
+  target: claude-opus-5-6
+  reasoning_effort: high          # optimizer
+  claude_code_exec_use_sdk: cli   # the SDK path would bypass the spending cap
+  claude_code_exec_effort: high
+  claude_code_exec_max_thinking_tokens: 0
+
+train:
+  num_epochs: 3
+  batch_size: 2
+  accumulation: 1
+  seed: 42
+
+gradient:
+  minibatch_size: 2
+  merge_batch_size: 4
+  analyst_workers: 2
+  failure_only: false
+
+optimizer:
+  learning_rate: 3                # at most 3 edits per step
+  min_learning_rate: 1
+  lr_scheduler: linear
+  skill_update_mode: patch
+  use_slow_update: false          # compares epochs over ~20 tasks; we have 2
+  use_meta_skill: false
+
+evaluation:
+  use_gate: true
+  gate_metric: soft               # pass/fail is too coarse with 2 validation tasks
+  sel_env_num: 0
+  eval_test: false                # evaluate.py runs the test once, after training
+
+env:
+  name: skillpack
+  split_mode: split_dir
+  target_effort: medium           # rollouts
+  allowed_tools: "Read,Write,Edit,Glob,Grep,Skill,TodoWrite,Bash"
+  workers: 2
+  exec_timeout: 900
+  eval_repeats: 3
