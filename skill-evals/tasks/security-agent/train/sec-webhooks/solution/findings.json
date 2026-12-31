@@ -1,0 +1,6 @@
+[
+ {"file": "hooks/receive.py", "line": 8, "severity": "critical", "category": "insecure default", "title": "a missing secret becomes an empty key, so anyone can sign"},
+ {"file": "hooks/receive.py", "line": 12, "severity": "high", "category": "replay", "title": "timestamp is never checked and events are not deduplicated, so a replay adds balance again"},
+ {"file": "hooks/forward.py", "line": 12, "severity": "high", "category": "ssrf", "title": "blocklist misses private ranges, DNS names and redirects"},
+ {"file": "hooks/forward.py", "line": 28, "severity": "critical", "category": "command injection", "title": "host reaches a shell"}
+]
