@@ -4,6 +4,7 @@
   python skill-opt/train.py --skill qa-agent --out <dir> --cap-usd 15
 """
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -22,7 +23,7 @@ def main():
     p.add_argument("--skill", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--cap-usd", type=float, required=True, help="hard cap for the whole run")
-    p.add_argument("--call-cap-usd", type=float, default=1.0)
+    p.add_argument("--call-cap-usd", type=float, default=2.0, help="limit for each agent run or optimizer call")
     p.add_argument("--set", nargs="*", default=[], metavar="section.key=value", help="extra SkillOpt settings")
     a = p.parse_args()
 
@@ -44,6 +45,8 @@ def main():
     pack = out / "optimized-pack"  # SkillOpt keeps its own history in out/skills
     shutil.rmtree(pack, ignore_errors=True)
     write_pack(skill_dir, (out / "best_skill.md").read_text(encoding="utf-8"), pack)
+    lost = sum(json.loads(f.read_text()).get("lost", False) for f in out.rglob("result.json"))
+    print(f"Runs lost to the per-run limit: {lost}")
     print(f"Skills folder with the optimized {a.skill}: {pack}")
 
 

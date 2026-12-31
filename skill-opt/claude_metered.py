@@ -8,7 +8,7 @@ which sandboxes them; the adapter records their cost here with reserve/settle.
 Environment:
   SKILLOPT_LEDGER         JSONL file recording every call (required)
   SKILLOPT_CAP_USD        total cap for the ledger (required)
-  SKILLOPT_CALL_CAP_USD   reserved per call, and a hard limit for optimizer calls. Default 1.00
+  SKILLOPT_CALL_CAP_USD   reserved for each call, and its limit. Default 2.00
 """
 import fcntl
 import json
@@ -49,10 +49,14 @@ def reported_cost(stdout):
     return None
 
 
+def call_cap():
+    return float(os.environ.get("SKILLOPT_CALL_CAP_USD", "2.00"))
+
+
 def reserve():
     """Record the start of a call and return its id. Raises SpendingCap when the cap would be passed."""
     path, cap = os.environ["SKILLOPT_LEDGER"], float(os.environ["SKILLOPT_CAP_USD"])
-    amount = float(os.environ.get("SKILLOPT_CALL_CAP_USD", "1.00"))
+    amount = call_cap()
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "a+", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)
@@ -83,9 +87,8 @@ def main():
     except SpendingCap as e:
         print(e, file=sys.stderr)
         return REFUSED
-    limit = os.environ.get("SKILLOPT_CALL_CAP_USD", "1.00")
     # No user settings, hooks or MCP servers either.
-    cmd = ["claude", "--max-budget-usd", limit, "--setting-sources", "project", "--strict-mcp-config", *args]
+    cmd = ["claude", "--max-budget-usd", str(call_cap()), "--setting-sources", "project", "--strict-mcp-config", *args]
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     settle(call, reported_cost(proc.stdout), "optimizer")
     sys.stdout.write(proc.stdout)

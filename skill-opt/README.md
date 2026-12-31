@@ -23,19 +23,20 @@ python skill-opt/train.py --skill qa-agent --out runs/qa --cap-usd 15
 
 This learns from the training and validation tasks in `skill-evals/` and writes a full skills folder to
 `runs/qa/optimized-pack`. It never edits `.claude/skills/`. The final comparison uses the shared scorer, so every
-method is judged the same way:
+method is judged the same way. Use the same `--max-usd` for every arm:
 
 ```bash
-python skill-evals/evalkit.py run qa-agent/test --arm skillopt --skills runs/qa/optimized-pack --trial 1
+python skill-evals/evalkit.py run qa-agent/test --arm skillopt --skills runs/qa/optimized-pack --trial 1 --max-usd 2
 ```
 
 ## What to know
 
 - **Isolation:** agent runs and scoring go through `skill-evals/evalkit.py`, which locks both in a sandbox. SkillOpt's
   optimizer calls run outside it, so `claude_metered.py` refuses to start one unless all tools are off.
-- **Spending:** every call reserves `--call-cap-usd` first, and no call starts if that could pass `--cap-usd`. The
-  reservation is a hard limit for optimizer calls. The shared runner has no per-run limit, so an agent run that costs more
-  than its reservation can take the total slightly over the cap.
+- **Spending:** `--call-cap-usd` (default $2) limits each agent run and optimizer call. No call starts if it could pass
+  `--cap-usd`. Claude Code can go slightly over a limit, so leave some headroom.
+- **Lost runs:** a run that hits its limit is paid for but not scored. `train.py` prints how many there were. If every
+  repeat of a task is lost, it stops.
 - **Scope:** only the body of `SKILL.md` is trained. Frontmatter and the skill's other files stay as they are.
 - **Final test:** `train.py` refuses to start if the held-out tasks are switched on.
 - **Noise:** validation runs each task 3 times, because a single lucky run can pass the gate. [A later study](https://arxiv.org/pdf/2610.37201) found most validation gains were no larger than chance.

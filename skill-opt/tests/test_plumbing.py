@@ -10,10 +10,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def train(out, tmp_path, cap, claude=ROOT / "tests" / "fake_claude.py", **env):
+def train(out, tmp_path, cap, claude=ROOT / "tests" / "fake_claude.py", over_budget=False, **env):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     shutil.copy(claude, bin_dir / "claude")  # a copy, because the sandbox hides a link into the home folder
+    if over_budget:
+        fake = bin_dir / "claude"
+        fake.write_text(fake.read_text().replace("OVER_BUDGET = False", "OVER_BUDGET = True"))
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "ANTHROPIC_API_KEY": "fake-key",
            "SKILL_EVAL_RUNS": tempfile.mkdtemp(dir="/tmp", prefix="e"), **env}  # socket paths must stay short
     return subprocess.run(
@@ -62,3 +65,10 @@ def test_optimizer_calls_cannot_have_tools(tmp_path):
     p = subprocess.run([sys.executable, str(ROOT / "claude_metered.py"), "-p", "--tools", "Bash"], env=env,
                        capture_output=True, text=True)
     assert p.returncode != 0 and "no tools" in p.stderr and not (tmp_path / "l.jsonl").exists()
+
+
+def test_over_budget_runs_are_paid_for_but_not_scored(tmp_path):
+    p = train(tmp_path / "run", tmp_path, 40, over_budget=True)
+    assert p.returncode != 0 and "every run hit the per-run limit" in p.stderr
+    costs = [json.loads(x).get("cost") for x in (tmp_path / "run/ledger.jsonl").read_text().splitlines()]
+    assert 2.05 in costs

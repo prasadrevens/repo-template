@@ -89,12 +89,18 @@ def rollout_once(task, body, out_dir, cfg):
         with tempfile.TemporaryDirectory(prefix="skillpack_") as tmp:
             write_pack(cfg["skill_dir"], body, Path(tmp, "skills"))
             graded = evalkit.run(evalkit.all_tasks()[task["id"]], arm, Path(tmp, "skills"), 1,
-                                 cfg["target_model"], cfg["target_effort"])
+                                 cfg["target_model"], cfg["target_effort"], claude_metered.call_cap())
         if graded is None:
             raise RolloutError(f"{task['id']}: the agent run failed; the reason is printed above")
         cost = graded["usage"].get("cost_usd")
         if graded.get("error"):
             raise RolloutError(f"grading {task['id']} failed: {graded['error']}")
+    except evalkit.OverBudget as e:  # not scored, but paid for
+        cost = json.loads(str(e))["cost_usd"]
+        print(f"  LOST: {e}", flush=True)
+        row = {"lost": True, "cost_usd": cost}
+        done.write_text(json.dumps(row), encoding="utf-8")
+        return row
     except evalkit.isolate.NotIsolated:
         cost = 0.0  # refused before anything ran
         raise
@@ -113,7 +119,11 @@ def rollout_once(task, body, out_dir, cfg):
 
 
 def run_batch(tasks, body, out_root, cfg, repeats):
-    """Run every task `repeats` times and average, so one lucky run cannot win."""
+    """Run every task `repeats` times and average, so one lucky run cannot win.
+
+    Runs lost to the per-run limit are left out of the average. A task with no scored
+    run stops everything, because averages over different tasks can't be compared.
+    """
     pred = Path(out_root, "predictions")
     jobs = [(t, r) for t in tasks for r in range(repeats)]
 
@@ -126,13 +136,18 @@ def run_batch(tasks, body, out_root, cfg, repeats):
         rows = list(pool.map(job, jobs))
     results = []
     for i, task in enumerate(tasks):
-        mine = rows[i * repeats:(i + 1) * repeats]
+        every = rows[i * repeats:(i + 1) * repeats]
+        mine = [m for m in every if not m.get("lost")]
+        if not mine:
+            raise RolloutError(f"{task['id']}: every run hit the per-run limit. Raise --call-cap-usd")
+        worst = min(mine, key=lambda m: m["score"])
         scores = [m["score"] for m in mine]
         results.append({
             "id": task["id"], "task_type": task["task_type"], "task_description": task["prompt"],
             "hard": int(min(scores) >= PASS), "soft": sum(scores) / len(scores), "scores": scores,
-            "fail_reason": "" if min(scores) >= PASS else mine[0]["feedback"],
-            "cost_usd": sum(m["cost_usd"] or 0 for m in mine), "n_turns": sum(m["turns"] or 0 for m in mine) / repeats,
+            "fail_reason": "" if min(scores) >= PASS else worst["feedback"],
+            "cost_usd": sum(m["cost_usd"] or 0 for m in every), "lost_runs": len(every) - len(mine),
+            "n_turns": sum(m["turns"] or 0 for m in mine) / len(mine),
         })
     return results
 
