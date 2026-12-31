@@ -15,15 +15,12 @@ def env(tmp_path):
     skill.mkdir(parents=True)
     (tmp_path / "skills" / "_shared").mkdir()
     (skill / "SKILL.md").write_text("---\nname: demo\ndescription: d\n---\n" + BODY)
-    tasks = tmp_path / "tasks.jsonl"
-    tasks.write_text("\n".join(json.dumps({"id": f"{s}{i}", "split": s, "needs": n})
-                     for s in ("train", "val", "test") for i, n in enumerate(["run the tests", "ROLLBACK", "ROLLBACK"])))
-    base = ["--skill", str(skill), "--tasks", str(tasks), "--out", str(tmp_path / "out"),
-            "--scorer", f"{sys.executable} {HERE / 'fake_scorer.py'}"]
+    base = ["--skill", str(skill), "--out", str(tmp_path / "out"), "--evalkit", str(HERE / "fake_evalkit.py")]
     return lambda cmd, *extra: o.parser().parse_args([cmd, *base, *extra])
 
 
-def test_improves_then_tests(env):
+def test_improves_then_tests(env, monkeypatch):
+    monkeypatch.setenv("SKILL_EVAL_HELDOUT", "x")  # must be hidden while optimizing
     prompts = []
     def lm(p):
         prompts.append(str(p)); return "```\n" + BODY.replace("Filler rule.\n", "", 5) + "Plan a ROLLBACK.\n```"
@@ -32,6 +29,7 @@ def test_improves_then_tests(env):
     assert "missing ROLLBACK" in prompts[0]
     calls = [json.loads(l) for l in (env("test", "--max-usd", "1").out / "calls.jsonl").read_text().splitlines()]
     assert not any(c["task"].startswith("test") for c in calls)
+    assert calls
     t = o.run_test(env("test", "--max-usd", "5", "--repeats", "1"))
     assert t["arms"]["no_skill"]["mean"] == 0 and t["arms"]["gepa"]["mean"] == 1
     assert t["arms"]["current"]["mean"] == pytest.approx(1 / 3)
@@ -53,8 +51,13 @@ def test_dollar_cap_stops_run(env):
     assert len((a.out / "calls.jsonl").read_text().splitlines()) <= 7 + a.workers
 
 
-def test_scorer_crash_is_not_a_score(env):
+def test_scorer_crash_is_not_a_score(env, monkeypatch):
     a = env("optimize", "--max-usd", "1")
-    a.scorer = "false"
+    monkeypatch.setenv("FAKE_CRASH", "1")
     with pytest.raises(Exception, match="scorer failed"):
         o.run_optimize(a, lambda p: "x")
+
+
+def test_real_evalkit_lists_pilot_tasks():
+    for skill in ("coding-agent", "qa-agent", "security-agent"):
+        assert all(o.load_tasks(o.EVALKIT, skill, ("train", "val"), heldout=False).values())

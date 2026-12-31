@@ -4,30 +4,29 @@ Two separate commands, so optimization can never read the final test tasks:
 
   optimize  evolves the skill on `train` tasks, selects on `val` tasks, then re-runs
             seed and winner on `val`. The seed is kept unless the win repeats.
-  test      scores no-skill, seed and winner on `test` tasks.
+  test      scores no-skill, seed, placebo (the seed again) and winner on `test` tasks.
 
-Tasks:  JSONL, one object per line, with at least "id" and "split" (train|val|test).
-Scorer: any command. It is called as
-            <scorer> --task-file task.json --skill-dir DIR     (or --no-skill)
-        and must print one JSON object as its last stdout line:
-            {"score": 0..1, "feedback": "why", "cost_usd": 0.12}
-        A crash or malformed output aborts the run: it is never recorded as a score.
+Tasks and scoring come from skill-evals/evalkit.py (`list` and `score`). A run that fails is
+retried once and then aborts everything: it is never recorded as a score. Final test tasks are
+only visible to `test`, and only when SKILL_EVAL_HELDOUT points at them.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
-import shlex
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+EVALKIT = Path(__file__).resolve().parents[2] / "skill-evals" / "evalkit.py"
 FRONTMATTER = re.compile(r"\A---\n.*?\n---\n", re.S)
 
 
@@ -63,67 +62,64 @@ def split_skill(text: str) -> tuple[str, str]:
     return m.group(0), text[m.end():]
 
 
-def load_tasks(path: Path, splits: tuple[str, ...]) -> dict[str, list[dict]]:
-    out: dict[str, list[dict]] = {s: [] for s in splits}
-    seen: set[str] = set()
-    for line in path.read_text().splitlines():
-        if not line.strip():
-            continue
-        t = json.loads(line)
-        if t["split"] not in ("train", "val", "test"):
-            raise ValueError(f"task {t['id']}: unknown split {t['split']!r}")
-        if t["id"] in seen:
-            raise ValueError(f"duplicate task id {t['id']}")
-        seen.add(t["id"])
-        if t["split"] in out:
-            out[t["split"]].append(t)
+def eval_env(heldout: bool) -> dict:
+    env = dict(os.environ)
+    if not heldout:
+        env.pop("SKILL_EVAL_HELDOUT", None)  # optimization must not be able to see final test tasks
+    return env
+
+
+def load_tasks(evalkit: Path, skill: str, splits: tuple[str, ...], heldout: bool) -> dict[str, list[str]]:
+    p = subprocess.run([sys.executable, str(evalkit), "list"], capture_output=True, text=True, check=True,
+                       env=eval_env(heldout))
+    rows = [line.split("/") for line in p.stdout.split()]
+    out = {s: [t for sk, sp, t in rows if sk == skill and sp == s] for s in splits}
     for s, ts in out.items():
         if not ts:
-            raise ValueError(f"no {s} tasks in {path}")
+            raise ValueError(f"no {s} tasks for {skill}" + (" (set SKILL_EVAL_HELDOUT)" if s == "test" else ""))
     return out
 
 
 class Scorer:
-    def __init__(self, command: str, skill_dir: Path, budget: Budget, log: Path, timeout: int):
-        self.command, self.skill_dir = shlex.split(command), skill_dir
-        self.budget, self.log, self.timeout = budget, log, timeout
-        self.frontmatter, self.seed_body = split_skill((skill_dir / "SKILL.md").read_text())
+    def __init__(self, a, budget: Budget, heldout: bool):
+        self.evalkit, self.skill_dir, self.budget = a.evalkit, a.skill, budget
+        self.log, self.timeout, self.env = a.out / "calls.jsonl", a.timeout, eval_env(heldout)
+        self.extra = ["--model", a.model] + (["--effort", a.effort] if a.effort else [])
+        self.frontmatter, self.seed_body = split_skill((a.skill / "SKILL.md").read_text())
         self._lock = threading.Lock()
 
-    def __call__(self, body: str | None, task: dict, phase: str) -> tuple[float, dict]:
-        self.budget.check()
+    def __call__(self, body: str | None, task: str, phase: str) -> tuple[float, dict]:
         with tempfile.TemporaryDirectory() as tmp:
-            task_file = Path(tmp) / "task.json"
-            task_file.write_text(json.dumps(task))
-            cmd = [*self.command, "--task-file", str(task_file)]
+            cmd = [sys.executable, str(self.evalkit), "score", task, *self.extra]
             if body is None:
                 cmd.append("--no-skill")
             else:
-                # Copy the whole skill so links to knowledge/ and references/ still resolve.
-                # Keep its siblings (_shared/ etc.) too, because the skills refer to them.
-                pack = Path(tmp) / "skills"
+                pack = Path(tmp) / "skills"  # the whole pack, so _shared/ and sibling skills resolve
                 shutil.copytree(self.skill_dir.parent, pack)
-                skill = pack / self.skill_dir.name
-                (skill / "SKILL.md").write_text(self.frontmatter + body)
-                cmd += ["--skill-dir", str(skill)]
-            p = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout)
-        if p.returncode != 0:
-            raise RuntimeError(f"scorer failed on {task['id']}: {p.stderr[-2000:]}")
+                (pack / self.skill_dir.name / "SKILL.md").write_text(self.frontmatter + body)
+                cmd += ["--skills", str(pack)]
+            for _ in range(2):
+                self.budget.check()
+                p = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout, env=self.env)
+                if p.returncode == 0:
+                    break
+            else:
+                raise RuntimeError(f"scorer failed twice on {task}: {p.stderr[-2000:]}")
         out = json.loads(p.stdout.strip().splitlines()[-1])
         score = float(out["score"])
         if not 0 <= score <= 1:
-            raise ValueError(f"score {score} for {task['id']} is outside 0..1")
+            raise ValueError(f"score {score} for {task} is outside 0..1")
         self.budget.add(float(out["cost_usd"]))
         with self._lock, self.log.open("a") as f:
-            f.write(json.dumps({"phase": phase, "task": task["id"], "score": score,
+            f.write(json.dumps({"phase": phase, "task": task, "score": score,
                                 "cost_usd": out["cost_usd"], "chars": len(body or "")}) + "\n")
-        return score, {"task": task.get("prompt", task["id"]), "feedback": out.get("feedback", "")}
+        return score, {"task": task, "feedback": out["feedback"]}
 
-    def mean(self, body: str | None, tasks: list[dict], repeats: int, phase: str, workers: int) -> dict:
+    def mean(self, body: str | None, tasks: list[str], repeats: int, phase: str, workers: int) -> dict:
         jobs = [t for t in tasks for _ in range(repeats)]
         with ThreadPoolExecutor(workers) as ex:
             scores = [s for s, _ in ex.map(lambda t: self(body, t, phase), jobs)]
-        per_task = {t["id"]: statistics.mean(scores[i * repeats:(i + 1) * repeats]) for i, t in enumerate(tasks)}
+        per_task = {t: statistics.mean(scores[i * repeats:(i + 1) * repeats]) for i, t in enumerate(tasks)}
         return {"mean": statistics.mean(per_task.values()), "per_task": per_task}
 
 
@@ -156,13 +152,13 @@ def run_optimize(a, reflection_lm=None) -> dict:
     from gepa.optimize_anything import EngineConfig, GEPAConfig, ReflectionConfig, optimize_anything
 
     a.out.mkdir(parents=True, exist_ok=False)
-    tasks = load_tasks(a.tasks, ("train", "val"))
+    tasks = load_tasks(a.evalkit, a.skill.name, ("train", "val"), heldout=False)
     budget = Budget(a.max_usd)
-    scorer = Scorer(a.scorer, a.skill, budget, a.out / "calls.jsonl", a.timeout)
+    scorer = Scorer(a, budget, heldout=False)
     seed = scorer.seed_body
     max_chars = int(len(seed) * a.max_growth)
 
-    def evaluator(candidate: str, example: dict):
+    def evaluator(candidate: str, example: str):
         if len(candidate) > max_chars:  # rejected without spending a model call
             return 0.0, {"feedback": f"Rejected: {len(candidate)} characters, limit {max_chars}. Delete or merge rules."}
         return scorer(candidate, example, "optimize")
@@ -203,11 +199,11 @@ def run_optimize(a, reflection_lm=None) -> dict:
 
 
 def run_test(a) -> dict:
-    tasks = load_tasks(a.tasks, ("test",))["test"]
+    tasks = load_tasks(a.evalkit, a.skill.name, ("test",), heldout=True)["test"]
     budget = Budget(a.max_usd)
-    scorer = Scorer(a.scorer, a.skill, budget, a.out / "calls.jsonl", a.timeout)
+    scorer = Scorer(a, budget, heldout=True)
     _, chosen = split_skill((a.out / "SKILL.chosen.md").read_text())
-    arms = {"no_skill": None, "current": scorer.seed_body, "gepa": chosen}
+    arms = {"no_skill": None, "current": scorer.seed_body, "placebo": scorer.seed_body, "gepa": chosen}
     res = {k: scorer.mean(v, tasks, a.repeats, f"test-{k}", a.workers)
            for k, v in arms.items() if k != "gepa" or chosen != scorer.seed_body}
     # An unchanged skill is the current skill: a second noisy run of it is not a GEPA result.
@@ -225,17 +221,18 @@ def parser() -> argparse.ArgumentParser:
     for name in ("optimize", "test"):
         s = sub.add_parser(name)
         s.add_argument("--skill", type=Path, required=True, help="skill directory inside the skill pack")
-        s.add_argument("--tasks", type=Path, required=True)
-        s.add_argument("--scorer", required=True)
+        s.add_argument("--evalkit", type=Path, default=EVALKIT)
+        s.add_argument("--model", default="claude-opus-5-6")
+        s.add_argument("--effort", default=None)
         s.add_argument("--out", type=Path, required=True)
         s.add_argument("--max-usd", type=float, required=True, help="hard stop for this command")
         s.add_argument("--workers", type=int, default=4)
-        s.add_argument("--timeout", type=int, default=1800)
+        s.add_argument("--timeout", type=int, default=14400)
         if name == "test":
             s.add_argument("--repeats", type=int, default=3)
         else:
-            s.add_argument("--max-evals", type=int, default=60)
-            s.add_argument("--minibatch", type=int, default=3)
+            s.add_argument("--max-evals", type=int, default=22)
+            s.add_argument("--minibatch", type=int, default=2)
             s.add_argument("--confirm-repeats", type=int, default=2)
             s.add_argument("--max-growth", type=float, default=1.1)
             s.add_argument("--reflection-model", default="claude-opus-5-6")

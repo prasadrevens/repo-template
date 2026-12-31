@@ -12,8 +12,8 @@ disappeared on unseen tasks. So this runner:
 - never loads the final test tasks while optimizing (`test` is a separate command)
 - limits the new body to 1.1 times the original length
 - leaves the frontmatter alone, because changing it changes when the skill triggers
-- stops on a crash instead of scoring it 0, and stops at a dollar limit (`--max-usd`; calls
-  already running can overshoot it)
+- retries a crashed run once and then stops, instead of scoring it 0
+- stops at a dollar limit (`--max-usd`; calls already running can overshoot it)
 
 ## Run
 
@@ -21,11 +21,12 @@ disappeared on unseen tasks. So this runner:
     pytest tests          # free: uses a fake scorer and a fake model
 
     python optimize_skill.py optimize --skill ../../.claude/skills/security-agent \
-      --tasks tasks.jsonl --scorer "<command>" --out runs/security-agent --max-usd 15 \
-      --max-evals 22 --minibatch 2
-    python optimize_skill.py test     (same --skill, --tasks, --scorer, --out) --max-usd 15
+      --out runs/security-agent --max-usd 20
+    SKILL_EVAL_HELDOUT=<tasks folder> python optimize_skill.py test \
+      --skill ../../.claude/skills/security-agent --out runs/security-agent --max-usd 20
 
-The task and scorer formats are at the top of `optimize_skill.py`.
+Tasks and scores come from `skill-evals/evalkit.py`. The defaults (22 evaluations, 2 tasks per
+rewrite) fit 2 training and 2 validation tasks.
 
 ## Credentials
 
@@ -44,12 +45,13 @@ $1). A rewrite is about $0.20.
 |---|---|---|
 | Optimize (4 rewrites, 2 reach validation) | 22 runs | 28 runs |
 | Confirm on validation (2 repeats) | 8 runs | 16 runs |
-| Final test (3 versions, 3 repeats) | 18 runs | 72 runs |
-| **Total** | 48 runs, about $25 ($13 to $49) | 116 runs, about $59 ($30 to $117) |
+| Final test (4 versions, 3 repeats) | 24 runs | 96 runs |
+| **Total** | 54 runs, about $28 ($14 to $55) | 140 runs, about $71 ($36 to $141) |
 
-Reusing the baseline's final test scores for "no skill" and "current skill" would cut the final
-test runs by two thirds. Replace this table with measured costs after the first run.
+The four versions are no skill, current, placebo (current again, to show noise) and GEPA. Reusing
+the baseline's scores for the first three would cut the final test runs by three quarters. Replace this table with measured costs after the first run.
 
 ## Status
 
-The runner passes its plumbing tests. No skill has been optimized and no model has been called.
+The runner passes its plumbing tests and reads the shared tasks. No skill has been optimized and
+no model has been called.
