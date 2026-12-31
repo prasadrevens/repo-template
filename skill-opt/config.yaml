@@ -40,5 +40,4 @@ env:
   split_mode: split_dir
   target_effort: ""               # blank = Claude Code default, as in the shared scorer
   workers: 2
-  exec_timeout: 1800
   eval_repeats: 3

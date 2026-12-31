@@ -12,8 +12,8 @@ pip install pytest "skillopt @ git+https://github.com/microsoft/SkillOpt@db2f427
 python -m pytest skill-opt/tests      # uses a fake `claude`, costs nothing
 ```
 
-A real run needs a `claude` command that is signed in, or `ANTHROPIC_API_KEY`. No OpenAI or Azure key is needed.
-The agent gets the Bash tool without prompts, so run this in a container or a sandbox, not in a folder you care about.
+Then do the one-time setup in `skill-evals/README.md` (sandbox runtime and `CLAUDE_CODE_OAUTH_TOKEN` or
+`ANTHROPIC_API_KEY`). The tests need the sandbox runtime too. No OpenAI or Azure key is needed.
 
 ## Run
 
@@ -31,7 +31,11 @@ python skill-evals/evalkit.py run qa-agent/test --arm skillopt --skills runs/qa/
 
 ## What to know
 
-- **Spending:** `claude_metered.py` wraps every call, optimizer included, and refuses a call that could pass the cap.
+- **Isolation:** agent runs and scoring go through `skill-evals/evalkit.py`, which locks both in a sandbox. SkillOpt's
+  optimizer calls run outside it, so `claude_metered.py` refuses to start one unless all tools are off.
+- **Spending:** every call reserves `--call-cap-usd` first, and no call starts if that could pass `--cap-usd`. The
+  reservation is a hard limit for optimizer calls. The shared runner has no per-run limit, so an agent run that costs more
+  than its reservation can take the total slightly over the cap.
 - **Scope:** only the body of `SKILL.md` is trained. Frontmatter and the skill's other files stay as they are.
 - **Final test:** `train.py` refuses to start if the held-out tasks are switched on.
 - **Noise:** validation runs each task 3 times, because a single lucky run can pass the gate. [A later study](https://arxiv.org/pdf/2610.37201) found most validation gains were no larger than chance.

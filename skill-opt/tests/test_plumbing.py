@@ -1,15 +1,21 @@
 """End-to-end check on the real tasks with a fake `claude`: no model calls, no cost."""
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def train(out, tmp_path, cap, claude=ROOT / "tests" / "fake_claude.py", **env):
-    env = {**os.environ, "SKILLOPT_CLAUDE_BIN": str(claude), "SKILL_EVAL_RUNS": str(tmp_path / "evalruns"), **env}
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    shutil.copy(claude, bin_dir / "claude")  # a copy, because the sandbox hides a link into the home folder
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "ANTHROPIC_API_KEY": "fake-key",
+           "SKILL_EVAL_RUNS": tempfile.mkdtemp(dir="/tmp", prefix="e"), **env}  # socket paths must stay short
     return subprocess.run(
         [sys.executable, str(ROOT / "train.py"), "--skill", "security-agent", "--out", str(out), "--cap-usd", str(cap),
          "--set", "train.num_epochs=1"], capture_output=True, text=True, timeout=300, env=env)
@@ -49,3 +55,10 @@ def test_agent_error_is_not_a_score(tmp_path):
 def test_refuses_heldout_tasks(tmp_path):
     p = train(tmp_path / "run", tmp_path, 10, SKILL_EVAL_HELDOUT="/nonexistent")
     assert p.returncode != 0 and "must not see" in p.stderr
+
+
+def test_optimizer_calls_cannot_have_tools(tmp_path):
+    env = {**os.environ, "SKILLOPT_LEDGER": str(tmp_path / "l.jsonl"), "SKILLOPT_CAP_USD": "10"}
+    p = subprocess.run([sys.executable, str(ROOT / "claude_metered.py"), "-p", "--tools", "Bash"], env=env,
+                       capture_output=True, text=True)
+    assert p.returncode != 0 and "no tools" in p.stderr and not (tmp_path / "l.jsonl").exists()

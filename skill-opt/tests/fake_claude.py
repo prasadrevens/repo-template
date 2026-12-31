@@ -6,22 +6,30 @@ findings file only when the installed skill contains MAGIC-RULE. As the optimize
 proposes adding MAGIC-RULE.
 """
 import json
+import os
 import pathlib
 import sys
 
 args = sys.argv[1:]
+if "--version" in args:
+    sys.exit(print("0.0.0 (fake)"))
 sys.stdin.read()
-if "stream-json" in args:
+if "--tools" not in args:
     text = "Shall I start?"
+    events = [{"type": "assistant", "message": {"content": [{"type": "text", "text": text}]}}]
     if "--resume" in args:
         good = "MAGIC-RULE" in pathlib.Path(".claude/skills/security-agent/SKILL.md").read_text()
         findings = [{"file": "README.md", "line": 1, "severity": "low", "title": "x"}] if good else []
         pathlib.Path("findings.json").write_text(json.dumps(findings))
         call = {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": "findings.json"}}
-        print(json.dumps({"type": "assistant", "message": {"content": [call]}}))
-        print(json.dumps({"type": "user", "message": {"content": [
-            {"type": "tool_result", "tool_use_id": "t1", "content": "written"}]}}))
+        result = {"type": "tool_result", "tool_use_id": "t1", "content": "written"}
+        events = [{"type": "assistant", "message": {"content": [call]}},
+                  {"type": "user", "message": {"content": [result]}}]
         text = "Done."
+    log = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"], "projects", "ws", "s1.jsonl")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a") as out:
+        out.writelines(json.dumps(e) + "\n" for e in events)
 else:
     text = json.dumps({
         "batch_size": 2, "failure_summary": [], "reasoning": "test", "selected_indices": [0],

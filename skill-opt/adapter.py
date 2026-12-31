@@ -7,8 +7,6 @@ copied in unchanged, so the agent sees what Claude Code would load.
 import json
 import os
 import shutil
-import signal
-import subprocess
 import sys
 import tempfile
 import uuid
@@ -21,6 +19,7 @@ from skillopt.envs.base import EnvAdapter
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "skill-evals"))
 
+import claude_metered  # noqa: E402
 import evalkit  # noqa: E402
 
 PASS = 0.999
@@ -51,16 +50,15 @@ def write_pack(skill_dir, body, dest):
 
 # ── One rollout ─────────────────────────────────────────────────────────────
 
-def to_conversation(prompt, stdout):
-    """Turn Claude Code's stream-json into the records SkillOpt's reflection reads."""
-    rows, calls, result = [{"role": "user", "content": prompt}], {}, None
-    for line in stdout.splitlines():
+def to_conversation(prompt, home):
+    """Read Claude Code's saved session files into the records SkillOpt's reflection reads."""
+    rows, calls = [{"role": "user", "content": prompt}], {}
+    files = sorted(Path(home, ".claude", "projects").glob("*/*.jsonl"), key=lambda p: p.stat().st_mtime)
+    for line in (line for f in files for line in f.read_text(encoding="utf-8", errors="replace").splitlines()):
         try:
             event = json.loads(line)
         except ValueError:
             continue
-        if event.get("type") == "result":
-            result = event
         content = (event.get("message") or {}).get("content")
         if event.get("type") not in ("assistant", "user") or not isinstance(content, list):
             continue
@@ -75,64 +73,39 @@ def to_conversation(prompt, stdout):
                 obs = block.get("content")
                 text = obs if isinstance(obs, str) else json.dumps(obs)
                 calls[block["tool_use_id"]]["obs"] = text[:MAX_OBS]
-    return rows, result
-
-
-def run_agent(prompt, workspace, cfg, session=None):
-    # Same flags as evalkit.run, except stream-json, which gives SkillOpt the transcript.
-    cmd = [sys.executable, str(HERE / "claude_metered.py"), "-p", "--output-format", "stream-json", "--verbose",
-           "--model", cfg["target_model"], "--setting-sources", "project", "--strict-mcp-config",
-           "--permission-mode", "acceptEdits", "--allowedTools", "Bash", "Skill", "Task", "Agent"]
-    if cfg["target_effort"]:
-        cmd += ["--effort", cfg["target_effort"]]
-    if session:
-        cmd += ["--resume", session]
-    env = {**os.environ, "SKILLOPT_ROLE": "rollout"}
-    proc = subprocess.Popen(cmd, cwd=workspace, env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, encoding="utf-8", errors="replace", start_new_session=True)
-    try:
-        out, err = proc.communicate(prompt, timeout=cfg["exec_timeout"])
-    except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
-        proc.communicate()
-        raise RolloutError(f"agent passed the {cfg['exec_timeout']}s limit")
-    conversation, result = to_conversation(prompt, out)
-    # A run stopped by its own budget is a real outcome; any other error is not.
-    subtype = (result or {}).get("subtype", "")
-    if result is None or (result.get("is_error") and not subtype.startswith("error_max")):
-        detail = (result or {}).get("result") or err.strip() or f"exit {proc.returncode}"
-        raise RolloutError(str(detail)[:1000])
-    return conversation, result
+    return rows
 
 
 def rollout_once(task, body, out_dir, cfg):
-    """Prepare, run and grade one task, following evalkit's own procedure."""
+    """Run and grade one task with the shared runner, which sandboxes the agent and the scoring."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     done = out_dir / "result.json"
     if done.exists():
         return json.loads(done.read_text(encoding="utf-8"))
-    with tempfile.TemporaryDirectory(prefix="skillpack_") as tmp:
-        write_pack(cfg["skill_dir"], body, Path(tmp, "skills"))
-        base = evalkit.prepare(evalkit.all_tasks()[task["id"]], f"skillopt-{uuid.uuid4().hex[:10]}",
-                               Path(tmp, "skills"), 1)
-    ws, start = base / "workspace", json.loads((base / "meta.json").read_text())["base"]
-    prompt, session, conversation, cost, turns, nudges = (base / "prompt.txt").read_text(), None, [], 0.0, 0, 0
-    while True:
-        rows, result = run_agent(prompt, ws, cfg, session)
-        conversation += rows
-        cost += result.get("total_cost_usd") or 0
-        turns += result.get("num_turns") or 0
-        session = result.get("session_id")
-        if evalkit.changed(ws, start) or nudges == 3 or not session:
-            break
-        nudges += 1  # it stopped for approval before changing anything
-        prompt = "Looks good, continue."
-    graded = evalkit.grade(base)
-    if graded.get("error"):
-        raise RolloutError(f"grading {task['id']} failed: {graded['error']}")
-    row = {"score": graded["score"], "feedback": evalkit.feedback(graded), "cost_usd": cost, "turns": turns,
-           "nudges": nudges, "run_dir": str(base)}
+    arm = f"so-{uuid.uuid4().hex[:8]}"  # short, because the sandbox puts sockets under it
+    call, cost = claude_metered.reserve(), None
+    try:
+        with tempfile.TemporaryDirectory(prefix="skillpack_") as tmp:
+            write_pack(cfg["skill_dir"], body, Path(tmp, "skills"))
+            graded = evalkit.run(evalkit.all_tasks()[task["id"]], arm, Path(tmp, "skills"), 1,
+                                 cfg["target_model"], cfg["target_effort"])
+        if graded is None:
+            raise RolloutError(f"{task['id']}: the agent run failed; the reason is printed above")
+        cost = graded["usage"].get("cost_usd")
+        if graded.get("error"):
+            raise RolloutError(f"grading {task['id']} failed: {graded['error']}")
+    except evalkit.isolate.NotIsolated:
+        cost = 0.0  # refused before anything ran
+        raise
+    finally:
+        claude_metered.settle(call, cost, "rollout")
+    base = evalkit.RUNS.resolve() / arm / task["id"] / "t1"
+    row = {"score": graded["score"], "feedback": evalkit.feedback(graded), "cost_usd": cost,
+           "turns": graded["usage"].get("turns", 0), "nudges": graded["nudges"], "run_dir": str(base)}
+    conversation = to_conversation((base / "prompt.txt").read_text(encoding="utf-8"), base / "home")
+    if len(conversation) == 1:
+        raise RolloutError(f"{task['id']}: no transcript under {base / 'home'}, so SkillOpt could not learn from it")
     conversation.append({"role": "system", "content": f"Score {row['score']:.2f}. {row['feedback']}"})
     (out_dir / "conversation.json").write_text(json.dumps(conversation, indent=1), encoding="utf-8")
     done.write_text(json.dumps(row), encoding="utf-8")
@@ -184,10 +157,10 @@ class SkillTaskLoader(SplitDataLoader):
 
 class SkillPackAdapter(EnvAdapter):
     def __init__(self, skill_dir, target_model, target_effort="", workers=2,
-                 exec_timeout=900, eval_repeats=3, analyst_workers=2, failure_only=False, minibatch_size=2,
+                 eval_repeats=3, analyst_workers=2, failure_only=False, minibatch_size=2,
                  edit_budget=3, seed=42):
-        self.rollout_cfg = {"skill_dir": skill_dir, "target_model": target_model, "target_effort": target_effort, "workers": int(workers), 
-                            "exec_timeout": int(exec_timeout)}
+        self.rollout_cfg = {"skill_dir": skill_dir, "target_model": target_model, "target_effort": target_effort,
+                            "workers": int(workers)}
         self.eval_repeats = int(eval_repeats)
         self.analyst_workers, self.failure_only = analyst_workers, failure_only
         self.minibatch_size, self.edit_budget = minibatch_size, edit_budget
