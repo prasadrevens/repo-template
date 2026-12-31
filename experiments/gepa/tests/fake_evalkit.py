@@ -11,7 +11,7 @@ p.add_argument("cmd"); p.add_argument("task"); p.add_argument("--skills"); p.add
 p.add_argument("--no-skill", action="store_true")
 a = p.parse_args()
 if os.environ.get("FAKE_CRASH"):
-    sys.exit(2)
+    sys.exit(int(os.environ["FAKE_CRASH"]) if os.environ["FAKE_CRASH"] == "3" else 2)
 text = ""
 if not a.no_skill:
     pack = pathlib.Path(a.skills)

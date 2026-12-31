@@ -1,5 +1,5 @@
 """Runs real GEPA end to end with a fake scorer and a fake reflection model."""
-import json, sys
+import json, subprocess, sys
 from pathlib import Path
 import pytest
 HERE = Path(__file__).parent
@@ -61,3 +61,29 @@ def test_scorer_crash_is_not_a_score(env, monkeypatch):
 def test_real_evalkit_lists_pilot_tasks():
     for skill in ("coding-agent", "qa-agent", "security-agent"):
         assert all(o.load_tasks(o.EVALKIT, skill, ("train", "val"), heldout=False).values())
+
+
+def test_refused_lock_is_not_retried(env, monkeypatch):
+    a = env("optimize", "--max-usd", "1", "--workers", "1")
+    monkeypatch.setenv("FAKE_CRASH", "3")
+    with pytest.raises(Exception, match="refused to run unlocked"):
+        o.run_optimize(a, lambda p: "x")
+
+
+@pytest.mark.parametrize("change,reused", [({}, True), ({"model": "other"}, False), ({"skills_sha256": "x"}, False),
+                                           ({"trial": 1}, False)])
+def test_baseline_reuse_needs_exact_match(tmp_path, change, reused):
+    sys.path.insert(0, str(o.EVALKIT.parent))
+    import evalkit
+    pack = o.EVALKIT.parents[1] / ".claude" / "skills"
+    version = subprocess.run(["claude", "--version"], capture_output=True, text=True).stdout.strip()
+    f = tmp_path / "b.jsonl"
+    f.write_text("\n".join(json.dumps({"split": "test", "task": "t", "arm": "current", "trial": n, "score": n / 2,
+        "model": "claude-opus-5-6", "effort": "default", "claude_version": version,
+        "skills_sha256": evalkit.tree_hash(pack), **change}) for n in (1, 2)))
+    a = o.parser().parse_args(["test", "--skill", str(pack / "qa-agent"), "--out", str(tmp_path), "--max-usd", "1",
+                               "--repeats", "2", "--baseline", str(f)])
+    got = o.reuse_baseline(a, ["t"])
+    assert ("current" in got) == reused and "placebo" not in got
+    if reused:
+        assert got["current"]["mean"] == 0.75

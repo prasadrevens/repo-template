@@ -14,6 +14,7 @@ only visible to `test`, and only when SKILL_EVAL_HELDOUT points at them.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -103,6 +104,8 @@ class Scorer:
                 p = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout, env=self.env)
                 if p.returncode == 0:
                     break
+                if p.returncode == 3:  # evalkit's sandbox is not tight: never retry past it
+                    raise RuntimeError(f"evalkit refused to run unlocked: {p.stderr[-2000:]}")
             else:
                 raise RuntimeError(f"scorer failed twice on {task}: {p.stderr[-2000:]}")
         out = json.loads(p.stdout.strip().splitlines()[-1])
@@ -198,14 +201,43 @@ def run_optimize(a, reflection_lm=None) -> dict:
     return summary
 
 
+def reuse_baseline(a, tasks: list[str]) -> dict:
+    """Shared baseline arms, taken only when model, effort, Claude version, skills and trials all match."""
+    if not a.baseline:
+        return {}
+    spec = importlib.util.spec_from_file_location("evalkit", a.evalkit)
+    kit = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(a.evalkit.parent))
+    spec.loader.exec_module(kit)
+    version = subprocess.run(["claude", "--version"], capture_output=True, text=True, check=True).stdout.strip()
+    pack_hash = kit.tree_hash(a.skill.parent)
+    rows = [json.loads(line) for line in a.baseline.read_text().splitlines() if line.strip()]
+    found = {}
+    for name, arm, sha in (("no_skill", "no-skill", None), ("current", "current", pack_hash),
+                           ("placebo", "placebo", pack_hash)):
+        per_task = {}
+        for t in tasks:
+            got = {r["trial"]: r["score"] for r in rows
+                   if r["task"] == t and r["arm"] == arm and r["split"] == "test" and r["model"] == a.model
+                   and r["effort"] == (a.effort or "default") and r["claude_version"] == version
+                   and r["skills_sha256"] == sha}
+            if len(got) == a.repeats:
+                per_task[t] = statistics.mean(got.values())
+        if len(per_task) == len(tasks):
+            found[name] = {"mean": statistics.mean(per_task.values()), "per_task": per_task, "reused": True}
+    return found
+
+
 def run_test(a) -> dict:
     tasks = load_tasks(a.evalkit, a.skill.name, ("test",), heldout=True)["test"]
     budget = Budget(a.max_usd)
     scorer = Scorer(a, budget, heldout=True)
     _, chosen = split_skill((a.out / "SKILL.chosen.md").read_text())
     arms = {"no_skill": None, "current": scorer.seed_body, "placebo": scorer.seed_body, "gepa": chosen}
-    res = {k: scorer.mean(v, tasks, a.repeats, f"test-{k}", a.workers)
-           for k, v in arms.items() if k != "gepa" or chosen != scorer.seed_body}
+    res = reuse_baseline(a, tasks)
+    for k, v in arms.items():
+        if k not in res and (k != "gepa" or chosen != scorer.seed_body):
+            res[k] = scorer.mean(v, tasks, a.repeats, f"test-{k}", a.workers)
     # An unchanged skill is the current skill: a second noisy run of it is not a GEPA result.
     res.setdefault("gepa", res["current"])
     summary = {"skill": a.skill.name, "tasks": len(tasks), "repeats": a.repeats,
@@ -230,6 +262,7 @@ def parser() -> argparse.ArgumentParser:
         s.add_argument("--timeout", type=int, default=14400)
         if name == "test":
             s.add_argument("--repeats", type=int, default=3)
+            s.add_argument("--baseline", type=Path, help="skill-evals/results/baseline.jsonl, to reuse matching scores")
         else:
             s.add_argument("--max-evals", type=int, default=22)
             s.add_argument("--minibatch", type=int, default=2)
@@ -242,5 +275,5 @@ def parser() -> argparse.ArgumentParser:
 
 if __name__ == "__main__":
     args = parser().parse_args()
-    args.skill = args.skill.resolve()
+    args.skill, args.evalkit = args.skill.resolve(), args.evalkit.resolve()
     print(json.dumps((run_optimize if args.cmd == "optimize" else run_test)(args), indent=2))
