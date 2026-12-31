@@ -153,7 +153,11 @@ def score_dir(task, ws, files, sandbox=False):
     return {"score": round(sum(c["weight"] for c in checks if c["ok"]) / total, 4), "checks": checks}
 
 
-def run(task, arm, skills, trial, model, effort):
+class OverBudget(Exception):
+    pass
+
+
+def run(task, arm, skills, trial, model, effort, max_usd=None):
     token = next((t for t in isolate.TOKENS if os.environ.get(t)), None)
     if not token:
         raise isolate.NotIsolated("set CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`) or ANTHROPIC_API_KEY. "
@@ -178,13 +182,18 @@ def run(task, arm, skills, trial, model, effort):
     use, prompt, sid, nudges = collections.Counter(), (base / "prompt.txt").read_text(), None, 0
     while True:
         cmd = ["claude", "-p", *common] + (["--resume", sid] if sid else [])
+        if max_usd:  # the limit covers the whole run, "continue" replies included
+            cmd += ["--max-budget-usd", f"{max(max_usd - use['cost_usd'], 0.01):.4f}"]
         p = isolate.run(cmd, conf, env, ws, 3600, stdin=prompt)
         try:
             out = json.loads(p.stdout)
         except ValueError:
             out = {"is_error": True, "result": (p.stderr or p.stdout)[-500:]}
         if out.get("is_error"):  # an outage is not a score of zero
-            (base / "error.json").write_text(json.dumps(out, indent=1))
+            spent = use["cost_usd"] + (out.get("total_cost_usd") or 0)
+            (base / "error.json").write_text(json.dumps({**out, "run_cost_usd": spent}, indent=1))
+            if out.get("subtype") == "error_max_budget_usd":
+                raise OverBudget(json.dumps({"error": f"{task['id']} stopped at its ${max_usd} limit, not scored", "cost_usd": spent}))
             print(f"{task['id']}: run failed, not scored: {out.get('result')}", file=sys.stderr)
             return None
         sid = out["session_id"]
@@ -272,6 +281,7 @@ def main():
         if n == "run":
             p.add_argument("--model", default="claude-opus-5-6")
             p.add_argument("--effort")
+            p.add_argument("--max-usd", type=float, help="stop a single run at this cost")
     p = sub.add_parser("score")
     p.add_argument("task")
     g = p.add_mutually_exclusive_group(required=True)
@@ -279,6 +289,7 @@ def main():
     g.add_argument("--no-skill", action="store_true")
     p.add_argument("--model", default="claude-opus-5-6")
     p.add_argument("--effort")
+    p.add_argument("--max-usd", type=float)
     sub.add_parser("grade").add_argument("workspace")
     sub.add_parser("report").add_argument("--runs", default=RUNS)
     p = sub.add_parser("export")
@@ -304,7 +315,7 @@ def main():
         t = select(a.task)
         if len(t) != 1:
             sys.exit("score takes one task id")
-        r = run(t[0], f"score-{uuid.uuid4().hex[:10]}", a.skills, 1, a.model, a.effort)
+        r = run(t[0], f"score-{uuid.uuid4().hex[:10]}", a.skills, 1, a.model, a.effort, a.max_usd)
         if r is None or r.get("error"):
             sys.exit(2)
         print(json.dumps({"score": r["score"], "feedback": feedback(r), "cost_usd": r["usage"].get("cost_usd", 0)}))
@@ -313,7 +324,7 @@ def main():
             if a.cmd == "prepare":
                 print(prepare(t, a.arm, a.skills, a.trial))
             else:
-                r = run(t, a.arm, a.skills, a.trial, a.model, a.effort)
+                r = run(t, a.arm, a.skills, a.trial, a.model, a.effort, a.max_usd)
                 if r:
                     print(f"{t['id']}: {r['score']:.2f}", *[f"\n  missed {c['name']}: {c['feedback']}" for c in r["checks"] if not c["ok"]])
 
@@ -324,3 +335,6 @@ if __name__ == "__main__":
     except isolate.NotIsolated as e:
         print(f"Refusing to start: {e}", file=sys.stderr)
         sys.exit(3)
+    except OverBudget as e:
+        print(e)
+        sys.exit(4)

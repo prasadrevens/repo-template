@@ -27,7 +27,8 @@ python3 evalkit.py list
 python3 evalkit.py selftest [TASK]     # untouched repo must score 0.5 or less, reference answer 1.0
 
 # One command, where `claude` is signed in. The last line is {"score", "feedback", "cost_usd"}.
-# Exit code 2 means the run itself failed, and 3 means the lock is not tight. Don't count either as 0.
+# Exit code 2 means the run itself failed, 3 that the lock is not tight, and 4 that it
+# reached --max-usd. Don't count any of them as 0.
 python3 evalkit.py score code-page-fix --skills ../.claude/skills
 python3 evalkit.py score code-page-fix --no-skill
 
@@ -43,6 +44,10 @@ python3 evalkit.py grade <folder>
 ```
 
 `--skills` takes the whole skills folder, `_shared/` included. Runs go to `$SKILL_EVAL_RUNS`, or the temp folder.
+
+`--max-usd 2` on `run` or `score` stops a single run at about that cost. Claude Code checks between steps, so it can go slightly over.
+A stopped run is not scored, but its cost is printed. Use the same limit for every arm and report how many runs each arm lost to it.
+On a Claude plan, the dollar amounts are estimates at API prices.
 
 `export` writes one JSON line per run: `skill`, `split`, `task`, `arm`, `trial`, `score`, `model`, `effort`, `nudges`,
 `claude_version`, `skills_sha256` and `usage`. Reuse a score only if model, effort, version and skill hash match yours. Final test rows

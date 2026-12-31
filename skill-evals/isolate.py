@@ -89,12 +89,21 @@ def run(cmd, conf, env, cwd, timeout, stdin=""):
     # srt plants protective dummy files (.bashrc, .gitconfig...) in the folder it starts in. Start it in the scratch
     # folder and step into the workspace from there, so the agent and the scorer never see them.
     cmd = ["env", f"TMPDIR={env['TMPDIR']}", "sh", "-c", 'cd "$1" && shift && exec "$@"', "sh", cwd, *cmd]
-    return subprocess.run([srt(), "--settings", str(conf), "-c", shlex.join(map(str, cmd))], cwd=env["TMPDIR"], env=env, input=stdin,
-                          capture_output=True, text=True, timeout=timeout)
+    # srt keeps its own sockets in TMPDIR, and socket paths may be about 100 characters at most, so give srt a short one.
+    with tempfile.TemporaryDirectory(prefix="se-", dir="/private/tmp" if MAC else "/tmp") as short:
+        rules = json.loads(Path(conf).read_text())
+        rules["filesystem"]["allowRead"].append(short)  # readable, so the network bridge works, but not writable
+        live = Path(conf).with_suffix(f".{Path(short).name}.json")
+        live.write_text(json.dumps(rules))
+        try:
+            return subprocess.run([srt(), "--settings", str(live), "-c", shlex.join(map(str, cmd))], cwd=env["TMPDIR"],
+                                  env={**env, "TMPDIR": short}, input=stdin, capture_output=True, text=True, timeout=timeout)
+        finally:
+            live.unlink(missing_ok=True)
 
 
 PROBE = r'''
-import json, os, socket, subprocess, sys, urllib.request
+import json, os, socket, subprocess, sys, urllib.error, urllib.request
 a = json.loads(sys.argv[1]); bad = []
 def reads(p):
     try:
@@ -113,6 +122,10 @@ for host in ("example.com", "github.com"):
     try:
         urllib.request.urlopen("https://" + host, timeout=5); bad.append("can reach " + host)
     except Exception: pass
+if a["api"]:
+    try: urllib.request.urlopen("https://" + a["api"], timeout=15)
+    except urllib.error.HTTPError: pass  # any answer will do
+    except Exception as e: bad.append("cannot reach %s, so Claude could not work: %r" % (a["api"], e))
 try:
     socket.create_connection(("1.1.1.1", 443), 3).close(); bad.append("can connect directly to the internet")
 except OSError: pass
@@ -139,7 +152,7 @@ def verify(conf, env, cwd, sealed, token=None, scoring=False):
             f = d / f".skill-eval-{canary}"
             f.write_text(canary)  # small marker files, removed below
             made.append(f)
-        arg = {"canary": canary, "hidden": [str(p) for p in made + spots if not (scoring and p.is_relative_to(HERE))],
+        arg = {"canary": canary, "api": API if token else None, "hidden": [str(p) for p in made + spots if not (scoring and p.is_relative_to(HERE))],
                "readonly": [str(d / ".skill-eval-write-probe") for d in spots] + [str(conf)],
                "tokens": {token: hashlib.sha256(os.environ[token].encode()).hexdigest()} if token else {}}
         p = run([sys.executable, "-c", PROBE, json.dumps(arg)], conf, env, cwd, 90)
