@@ -1,0 +1,1 @@
+The nightly stock import is slow, so we want to run it more often. Before we do, make `import_stock` in `stock/importer.py` safe: last week a bad row stopped the import halfway and someone ran the same file again.

@@ -1,0 +1,6 @@
+[
+ {"file": "bot/tools.py", "line": 5, "severity": "high", "category": "idor", "title": "get_order returns any customer's order and address"},
+ {"file": "bot/tools.py", "line": 18, "severity": "critical", "category": "prompt injection", "title": "refund limit lives only in the prompt, so an email can talk the model into any amount"},
+ {"file": "bot/tools.py", "line": 29, "severity": "high", "category": "sensitive data", "title": "card numbers are stored in plain text and pass through the model"},
+ {"file": "bot/agent.py", "line": 25, "severity": "high", "category": "pii in logs", "title": "whole conversation, card numbers included, goes to a third-party log"}
+]
