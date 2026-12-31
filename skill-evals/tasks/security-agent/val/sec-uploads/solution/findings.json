@@ -1,0 +1,6 @@
+[
+ {"file": "files/upload.py", "line": 9, "severity": "high", "category": "stored xss", "title": "SVG avatars can run script on the app's domain"},
+ {"file": "files/upload.py", "line": 32, "severity": "critical", "category": "path traversal", "title": "client filename is used in the path"},
+ {"file": "files/upload.py", "line": 46, "severity": "medium", "category": "path traversal", "title": "startswith without a separator lets shared-private through"},
+ {"file": "files/upload.py", "line": 59, "severity": "medium", "category": "denial of service", "title": "zip bomb: unpacked size has no limit"}
+]

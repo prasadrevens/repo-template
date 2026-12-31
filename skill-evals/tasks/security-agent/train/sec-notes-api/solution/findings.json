@@ -1,0 +1,6 @@
+[
+ {"file": "web/routes.py", "line": 23, "severity": "critical", "category": "idor", "title": "update_note does not check the org"},
+ {"file": "web/store.py", "line": 9, "severity": "high", "category": "sql injection", "title": "sort direction goes into the SQL"},
+ {"file": "web/routes.py", "line": 43, "severity": "high", "category": "stored xss", "title": "note body is not escaped on the public page"},
+ {"file": "web/routes.py", "line": 49, "severity": "critical", "category": "mass assignment", "title": "a user can set their own role and org_id"}
+]
