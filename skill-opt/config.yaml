@@ -1,4 +1,4 @@
-# Small pilot settings. `train.py` fills in skill_dir, split_dir, skill_init and out_root.
+# Small pilot settings. `train.py` fills in skill_dir, skill_init and out_root.
 model:
   optimizer_backend: claude_code_exec
   target_backend: claude_code_exec
@@ -33,13 +33,12 @@ evaluation:
   use_gate: true
   gate_metric: soft               # pass/fail is too coarse with 2 validation tasks
   sel_env_num: 0
-  eval_test: false                # evaluate.py runs the test once, after training
+  eval_test: false                # the shared scorer runs the final test, after training
 
 env:
   name: skillpack
   split_mode: split_dir
-  target_effort: medium           # rollouts
-  allowed_tools: "Read,Write,Edit,Glob,Grep,Skill,TodoWrite,Bash"
+  target_effort: ""               # blank = Claude Code default, as in the shared scorer
   workers: 2
-  exec_timeout: 900
+  exec_timeout: 1800
   eval_repeats: 3

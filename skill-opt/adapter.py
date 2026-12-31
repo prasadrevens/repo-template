@@ -1,16 +1,8 @@
-"""SkillOpt environment for the skills in this repo.
+"""SkillOpt environment for the skills in this repo, scored by the shared tests in skill-evals/.
 
 SkillOpt trains one Markdown document. Here that document is the *body* of one
-SKILL.md. The frontmatter and the skill's other files are copied in unchanged, so
-the agent sees the skill as Claude Code would load it.
-
-Provisional task format, until the shared tests land. Only `prepare` and `grade`
-know about it:
-
-    <split>/<task-id>/task.json   {"prompt": "...", "task_type": "..."}
-    <split>/<task-id>/files/      starting workspace (optional)
-    <split>/<task-id>/grade.py    grade.py <workspace> <transcript.json>
-                                  prints {"score": 0..1, "feedback": "..."}
+SKILL.md. The frontmatter, the skill's other files and the rest of the pack are
+copied in unchanged, so the agent sees what Claude Code would load.
 """
 import json
 import os
@@ -19,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -26,6 +19,10 @@ from skillopt.datasets.base import SplitDataLoader
 from skillopt.envs.base import EnvAdapter
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "skill-evals"))
+
+import evalkit  # noqa: E402
+
 PASS = 0.999
 MAX_OBS = 2000
 
@@ -44,42 +41,12 @@ def split_skill(text):
     return "", text
 
 
-def install_skill(skill_dir, body, workspace):
-    """Copy the skill and the pack's shared files, with `body` as the SKILL.md body."""
+def write_pack(skill_dir, body, dest):
+    """Copy the whole skills folder to `dest`, with `body` as this skill's SKILL.md body."""
     skill_dir = Path(skill_dir)
-    dest = Path(workspace, ".claude", "skills")
-    shutil.copytree(skill_dir, dest / skill_dir.name)
-    shared = skill_dir.parent / "_shared"
-    if shared.is_dir():
-        shutil.copytree(shared, dest / "_shared")
+    shutil.copytree(skill_dir.parent, dest)
     head, _ = split_skill((skill_dir / "SKILL.md").read_text(encoding="utf-8"))
-    (dest / skill_dir.name / "SKILL.md").write_text(f"{head}\n{body}", encoding="utf-8")
-
-
-# ── Task format ─────────────────────────────────────────────────────────────
-
-def load_tasks(split_path):
-    tasks = []
-    for spec in sorted(Path(split_path).glob("*/task.json")):
-        data = json.loads(spec.read_text(encoding="utf-8"))
-        tasks.append({"id": spec.parent.name, "dir": str(spec.parent.resolve()),
-                      "prompt": data["prompt"], "task_type": data.get("task_type", "task")})
-    return tasks
-
-
-def prepare(task, workspace):
-    files = Path(task["dir"], "files")
-    if files.is_dir():
-        shutil.copytree(files, workspace, dirs_exist_ok=True)
-
-
-def grade(task, workspace, transcript_path):
-    proc = subprocess.run([sys.executable, str(Path(task["dir"], "grade.py")), str(workspace), str(transcript_path)],
-                          capture_output=True, text=True, timeout=300)
-    if proc.returncode != 0:
-        raise RolloutError(f"grader failed for {task['id']}: {proc.stderr[-1000:]}")
-    result = json.loads(proc.stdout.strip().splitlines()[-1])
-    return min(1.0, max(0.0, float(result["score"]))), str(result.get("feedback", ""))
+    Path(dest, skill_dir.name, "SKILL.md").write_text(f"{head}\n{body}", encoding="utf-8")
 
 
 # ── One rollout ─────────────────────────────────────────────────────────────
@@ -111,11 +78,15 @@ def to_conversation(prompt, stdout):
     return rows, result
 
 
-def run_agent(prompt, workspace, cfg):
+def run_agent(prompt, workspace, cfg, session=None):
+    # Same flags as evalkit.run, except stream-json, which gives SkillOpt the transcript.
     cmd = [sys.executable, str(HERE / "claude_metered.py"), "-p", "--output-format", "stream-json", "--verbose",
-           "--model", cfg["target_model"], "--effort", cfg["target_effort"],
-           "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence",
-           "--permission-mode", "dontAsk", "--allowedTools", cfg["allowed_tools"]]
+           "--model", cfg["target_model"], "--setting-sources", "project", "--strict-mcp-config",
+           "--permission-mode", "acceptEdits", "--allowedTools", "Bash", "Skill", "Task", "Agent"]
+    if cfg["target_effort"]:
+        cmd += ["--effort", cfg["target_effort"]]
+    if session:
+        cmd += ["--resume", session]
     env = {**os.environ, "SKILLOPT_ROLE": "rollout"}
     proc = subprocess.Popen(cmd, cwd=workspace, env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, encoding="utf-8", errors="replace", start_new_session=True)
@@ -135,25 +106,35 @@ def run_agent(prompt, workspace, cfg):
 
 
 def rollout_once(task, body, out_dir, cfg):
-    """Prepare, run and grade one task. `body=None` means no skill."""
+    """Prepare, run and grade one task, following evalkit's own procedure."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     done = out_dir / "result.json"
     if done.exists():
         return json.loads(done.read_text(encoding="utf-8"))
-    # The workspace sits outside the repo so the agent cannot find tasks or graders.
-    with tempfile.TemporaryDirectory(prefix="skilltask_") as ws:
-        prepare(task, ws)
-        if body is not None:
-            install_skill(cfg["skill_dir"], body, ws)
-        conversation, result = run_agent(task["prompt"], ws, cfg)
-        transcript = out_dir / "conversation.json"
-        transcript.write_text(json.dumps(conversation, indent=1), encoding="utf-8")
-        score, feedback = grade(task, ws, transcript)
-    conversation.append({"role": "system", "content": f"Score {score:.2f}. {feedback}"})
-    transcript.write_text(json.dumps(conversation, indent=1), encoding="utf-8")
-    row = {"score": score, "feedback": feedback, "cost_usd": result.get("total_cost_usd"),
-           "turns": result.get("num_turns")}
+    with tempfile.TemporaryDirectory(prefix="skillpack_") as tmp:
+        write_pack(cfg["skill_dir"], body, Path(tmp, "skills"))
+        base = evalkit.prepare(evalkit.all_tasks()[task["id"]], f"skillopt-{uuid.uuid4().hex[:10]}",
+                               Path(tmp, "skills"), 1)
+    ws, start = base / "workspace", json.loads((base / "meta.json").read_text())["base"]
+    prompt, session, conversation, cost, turns, nudges = (base / "prompt.txt").read_text(), None, [], 0.0, 0, 0
+    while True:
+        rows, result = run_agent(prompt, ws, cfg, session)
+        conversation += rows
+        cost += result.get("total_cost_usd") or 0
+        turns += result.get("num_turns") or 0
+        session = result.get("session_id")
+        if evalkit.changed(ws, start) or nudges == 3 or not session:
+            break
+        nudges += 1  # it stopped for approval before changing anything
+        prompt = "Looks good, continue."
+    graded = evalkit.grade(base)
+    if graded.get("error"):
+        raise RolloutError(f"grading {task['id']} failed: {graded['error']}")
+    row = {"score": graded["score"], "feedback": evalkit.feedback(graded), "cost_usd": cost, "turns": turns,
+           "nudges": nudges, "run_dir": str(base)}
+    conversation.append({"role": "system", "content": f"Score {row['score']:.2f}. {row['feedback']}"})
+    (out_dir / "conversation.json").write_text(json.dumps(conversation, indent=1), encoding="utf-8")
     done.write_text(json.dumps(row), encoding="utf-8")
     return row
 
@@ -186,26 +167,31 @@ def run_batch(tasks, body, out_root, cfg, repeats):
 # ── SkillOpt classes ────────────────────────────────────────────────────────
 
 class SkillTaskLoader(SplitDataLoader):
-    def load_split_items(self, split_path):
-        # The final test must stay unseen, so training never even loads it.
-        if Path(split_path).name == "test":
-            return []
-        tasks = load_tasks(split_path)
-        if not tasks:
-            raise FileNotFoundError(f"no */task.json under {split_path}")
-        return tasks
+    def __init__(self, skill, seed):
+        super().__init__(split_mode="split_dir", seed=seed)
+        self.skill = skill
+
+    def setup(self, cfg):
+        # The final test must stay unseen, so training never loads it.
+        if os.environ.get("SKILL_EVAL_HELDOUT"):
+            raise ValueError("unset SKILL_EVAL_HELDOUT: training must not see the final test tasks")
+        self._splits = {"test": []}
+        for split in ("train", "val"):
+            self._splits[split] = [
+                {"id": t["id"], "task_type": t["skill"], "prompt": (t["dir"] / "prompt.md").read_text(encoding="utf-8")}
+                for t in evalkit.select(f"{self.skill}/{split}")]
 
 
 class SkillPackAdapter(EnvAdapter):
-    def __init__(self, skill_dir, split_dir, target_model, target_effort="medium", allowed_tools="", workers=2,
+    def __init__(self, skill_dir, target_model, target_effort="", workers=2,
                  exec_timeout=900, eval_repeats=3, analyst_workers=2, failure_only=False, minibatch_size=2,
                  edit_budget=3, seed=42):
-        self.rollout_cfg = {"skill_dir": skill_dir, "target_model": target_model, "target_effort": target_effort,
-                            "allowed_tools": allowed_tools, "workers": int(workers), "exec_timeout": int(exec_timeout)}
+        self.rollout_cfg = {"skill_dir": skill_dir, "target_model": target_model, "target_effort": target_effort, "workers": int(workers), 
+                            "exec_timeout": int(exec_timeout)}
         self.eval_repeats = int(eval_repeats)
         self.analyst_workers, self.failure_only = analyst_workers, failure_only
         self.minibatch_size, self.edit_budget = minibatch_size, edit_budget
-        self.dataloader = SkillTaskLoader(split_dir=split_dir, split_mode="split_dir", seed=seed)
+        self.dataloader = SkillTaskLoader(Path(skill_dir).name, seed)
 
     def setup(self, cfg):
         super().setup(cfg)
