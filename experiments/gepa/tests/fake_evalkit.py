@@ -7,9 +7,12 @@ if sys.argv[1] == "list":
             print(f"demo/{split}/{split}{i}")
     sys.exit()
 p = argparse.ArgumentParser()
-p.add_argument("cmd"); p.add_argument("task"); p.add_argument("--skills"); p.add_argument("--model")
+p.add_argument("cmd"); p.add_argument("task"); p.add_argument("--skills"); p.add_argument("--model"); p.add_argument("--max-usd", type=float, required=True)
 p.add_argument("--no-skill", action="store_true")
 a = p.parse_args()
+if os.environ.get("FAKE_CRASH") == "4":
+    print(json.dumps({"error": "cost limit", "cost_usd": 0.5}))
+    sys.exit(4)
 if os.environ.get("FAKE_CRASH"):
     sys.exit(int(os.environ["FAKE_CRASH"]) if os.environ["FAKE_CRASH"] == "3" else 2)
 text = ""

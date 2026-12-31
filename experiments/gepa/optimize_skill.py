@@ -101,9 +101,14 @@ class Scorer:
                 cmd += ["--skills", str(pack)]
             for _ in range(2):
                 self.budget.check()
-                p = subprocess.run(cmd, capture_output=True, text=True, timeout=self.timeout, env=self.env)
+                left = f"{self.budget.cap - self.budget.spent:.2f}"  # no single run may outspend what is left
+                p = subprocess.run([*cmd, "--max-usd", max(left, "0.01", key=float)], capture_output=True, text=True,
+                                   timeout=self.timeout, env=self.env)
                 if p.returncode == 0:
                     break
+                if p.returncode == 4:  # stopped at the cost limit: its cost counts, but it has no score
+                    self.budget.add(float(json.loads(p.stdout.strip().splitlines()[-1])["cost_usd"]))
+                    raise BudgetExceeded(f"{task} was stopped at the ${left} still available")
                 if p.returncode == 3:  # evalkit's sandbox is not tight: never retry past it
                     raise RuntimeError(f"evalkit refused to run unlocked: {p.stderr[-2000:]}")
             else:

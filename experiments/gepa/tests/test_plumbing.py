@@ -87,3 +87,13 @@ def test_baseline_reuse_needs_exact_match(tmp_path, change, reused):
     assert ("current" in got) == reused and "placebo" not in got
     if reused:
         assert got["current"]["mean"] == 0.75
+
+
+def test_run_stopped_at_cost_limit_counts_cost_not_score(env, monkeypatch):
+    a = env("optimize", "--max-usd", "1")
+    a.out.mkdir()
+    monkeypatch.setenv("FAKE_CRASH", "4")
+    budget = o.Budget(1)
+    with pytest.raises(o.BudgetExceeded):
+        o.Scorer(a, budget, heldout=False)(BODY, "train0", "x")
+    assert budget.spent == 0.5 and not (a.out / "calls.jsonl").exists()
